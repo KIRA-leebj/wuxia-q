@@ -1,0 +1,3 @@
+	{"tid":"TS001","name":"普通关卡特殊掉落","drops":[{"tid":"IM001","num":20000,"weight":117},{"tid":"ID088","num":1,"weight":22},{"tid":"ID096","num":5,"weight":35},{"tid":"IB066","num":1,"weight":87}]}
+	{"tid":"TS002","name":"高手关卡特殊掉落","drops":[{"tid":"IM001","num":20000,"weight":117},{"tid":"ID088","num":1,"weight":22},{"tid":"ID096","num":5,"weight":35},{"tid":"IB066","num":1,"weight":87}]}
+	{"tid":"TS003","name":"宗师关卡特殊掉落","drops":[{"tid":"IM001","num":20000,"weight":117},{"tid":"ID088","num":1,"weight":22},{"tid":"ID096","num":5,"weight":35},{"tid":"IB066","num":1,"weight":87}]}

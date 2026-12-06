@@ -1,0 +1,3 @@
+cost	<raw> L�t�T���
+daily_limit	<raw> 6
+max_combats	<raw> 21

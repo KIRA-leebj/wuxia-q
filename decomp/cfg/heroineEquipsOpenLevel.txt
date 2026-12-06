@@ -1,0 +1,3 @@
+belt	<raw> 20
+earring	<raw> 12
+hat	<raw> 6

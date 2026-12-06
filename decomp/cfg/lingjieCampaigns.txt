@@ -1,0 +1,4 @@
+LJF001	{"tid":"LJF001","name":"str_LJF001_name","assetId":"HA026","type":"normal","limit":5,"reset_limit":5,"reset_credits":100,"new_mark":false,"weight":10000,"exp":100,"levels":["CB001","CB002","CB003"]}
+LJF002	{"tid":"LJF002","name":"str_LJF002_name","assetId":"HA301","type":"normal","limit":5,"reset_limit":5,"reset_credits":100,"new_mark":false,"weight":9999,"exp":100,"levels":["CB004","CB005","CB006"]}
+LJF003	{"tid":"LJF003","name":"str_LJF003_name","assetId":"HA321","type":"special","limit":5,"reset_limit":5,"reset_credits":100,"new_mark":false,"weight":2,"exp":200,"levels":["CB007","CB008","CB009"]}
+LJF004	{"tid":"LJF004","name":"str_LJF004_name","assetId":"HA324","type":"special","limit":5,"reset_limit":5,"reset_credits":100,"new_mark":false,"weight":1,"exp":200,"levels":["CB010","CB011","CB012"]}

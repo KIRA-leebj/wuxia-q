@@ -1,0 +1,4 @@
+mxPrice	<raw> 30
+mxQinhe	<raw> 8
+sxPrice	<raw> 90000
+sxQinhe	<raw> 2

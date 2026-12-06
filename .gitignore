@@ -1,0 +1,29 @@
+# Large, regenerable or third-party things stay out of the repository.
+# The modified APK (191 MB) is over GitHub's 100 MB file limit: it goes in the desktop zip / a Release.
+
+# apktool work trees, signed and unsigned APKs
+/build/
+# original downloaded APKs
+/downloads/
+# test screenshots, logcat dumps, raw captures, APK comparison scratch
+/notes/*.png
+/notes/*.log
+/notes/*.txt
+/notes/*.xml
+/notes/*.lua
+/notes/vercheck/
+# decompiler listings (regenerate with tools\remap_ops.ps1 + unluac); the decoded cfg tables are kept
+/decomp/*.txt
+/decomp/*.lc
+/decomp/cfg_wc/
+# third-party binaries: JDK, apktool, uber-apk-signer, unluac
+/tools/jdk/
+/tools/jdk.zip
+/tools/*.jar
+/tools/*.zip
+/tools/unluac-classes/
+/tools/unluac-src/
+# release staging
+/dist/
+# saved copy of a third-party web page (the URL is in the docs)
+/notes/web/

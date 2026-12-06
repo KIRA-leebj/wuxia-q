@@ -1,0 +1,13 @@
+﻿java.exe : Exception in thread "main" java.lang.ArrayIndexOutOfBoundsException: Index 132097 out of bounds for length 1
+66
+At line:5 char:1
++ & $java -cp "$t\unluac-classes" unluac.Main "$f\cn.lc" > "$out\cn.lua ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Exception in th... for length 166:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+	at unluac.decompile.Function.getGlobalName(Function.java:34)
+	at unluac.decompile.Decompiler.processLine(Decompiler.java:221)
+	at unluac.decompile.Decompiler.processSequence(Decompiler.java:510)
+	at unluac.decompile.Decompiler.decompile(Decompiler.java:126)
+	at unluac.Main.main(Main.java:47)

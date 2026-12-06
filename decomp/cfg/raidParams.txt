@@ -1,0 +1,13 @@
+endTime	<raw> 82800
+friendDayLimit	<raw> 0
+invitLoyaltyPoint	<raw> 1
+invitedFriendshipPoints	<raw> 5
+invitedLimitCount	<raw> 10
+levelLimit	<raw> 32
+loyaltyCoefficient	<raw> 0.0
+npcPromotion	<raw> 0.0
+refreshLimit	<raw> 5
+startTime	<raw> 32400
+strangerDayLimit	<raw> 1
+uploadFriendshipPoints	<raw> 50
+uploadTimeSpan	<raw> 48

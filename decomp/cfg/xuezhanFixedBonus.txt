@@ -1,0 +1,4 @@
+4	[{"numFights":50,"credits":10},{"numFights":100,"credits":30},{"numFights":300,"credits":60},{"numFights":500,"credits":120},{"numFights":1000,"credits":200}]
+5	[{"numFights":50,"credits":20},{"numFights":100,"credits":40},{"numFights":300,"credits":80},{"numFights":500,"credits":180},{"numFights":1000,"credits":300}]
+6	[{"numFights":50,"credits":30},{"numFights":100,"credits":60},{"numFights":300,"credits":100},{"numFights":500,"credits":240},{"numFights":1000,"credits":400}]
+7	[{"numFights":50,"credits":40},{"numFights":100,"credits":80},{"numFights":300,"credits":150},{"numFights":500,"credits":300},{"numFights":1000,"credits":500}]

@@ -1,0 +1,27 @@
+	<raw> LY�4����S��me���;v���Z�|�~�'dzY՞2X�z��������5�Ij��9�����+(RC ���枧�
+	<raw> LY�4����S��me���;v���Z�|�~�'dzY՞2X�z��������5�Ij��9�����+(RC ���枧�
+	<raw> LY�4����S��me���;v���Z�|�~�'dzY՞2X�z��������5�Ij��9�����+(RC ���枧�m�r&��iQ��l��ki�������96+��#u�1�T��$l�k
+	<raw> LY�4����S��me���;v���Z�|�~�'dzY՞2X�z��������5�Ij��9�����+(RC ���枧�m�r&��iQ��l��ki�������96+��#u�1�T��$l�k
+	<raw> LY�4����S��my���6o���Q�-�
+	[{"percent":11,"value":2},{"percent":11,"value":3},{"percent":11,"value":4},{"percent":12,"value":5},{"percent":11,"value":6},{"percent":11,"value":7},{"percent":11,"value":8},{"percent":11,"value":9},{"percent":11,"value":10}]
+	[{"percent":11,"value":2},{"percent":11,"value":3},{"percent":11,"value":4},{"percent":12,"value":5},{"percent":11,"value":6},{"percent":11,"value":7},{"percent":11,"value":8},{"percent":11,"value":9},{"percent":11,"value":10}]
+	[{"percent":12,"value":2},{"percent":12,"value":3},{"percent":12,"value":4},{"percent":16,"value":5},{"percent":12,"value":6},{"percent":12,"value":7},{"percent":12,"value":8},{"percent":12,"value":9}]
+	[{"percent":12,"value":2},{"percent":12,"value":3},{"percent":12,"value":4},{"percent":16,"value":5},{"percent":12,"value":6},{"percent":12,"value":7},{"percent":12,"value":8},{"percent":12,"value":9}]
+	[{"percent":13,"value":2},{"percent":13,"value":3},{"percent":13,"value":4},{"percent":20,"value":5},{"percent":15,"value":6},{"percent":13,"value":7},{"percent":13,"value":8}]
+	[{"percent":13,"value":2},{"percent":13,"value":3},{"percent":13,"value":4},{"percent":20,"value":5},{"percent":15,"value":6},{"percent":13,"value":7},{"percent":13,"value":8}]
+	[{"percent":15,"value":2},{"percent":15,"value":3},{"percent":15,"value":4},{"percent":23,"value":5},{"percent":17,"value":6},{"percent":15,"value":7}]
+	[{"percent":15,"value":2},{"percent":15,"value":3},{"percent":15,"value":4},{"percent":25,"value":5},{"percent":15,"value":6},{"percent":15,"value":7}]
+	[{"percent":4,"value":2},{"percent":5,"value":3},{"percent":6,"value":4},{"percent":7,"value":5},{"percent":12,"value":6},{"percent":11,"value":7},{"percent":11,"value":8},{"percent":11,"value":9},{"percent":11,"value":10},{"percent":11,"value":11},{"percent":11,"value":12}]
+	[{"percent":4,"value":2},{"percent":5,"value":3},{"percent":6,"value":4},{"percent":7,"value":5},{"percent":12,"value":6},{"percent":11,"value":7},{"percent":11,"value":8},{"percent":11,"value":9},{"percent":11,"value":10},{"percent":11,"value":11},{"percent":11,"value":12}]
+	[{"percent":4,"value":2},{"percent":5,"value":3},{"percent":6,"value":4},{"percent":7,"value":5},{"percent":12,"value":6},{"percent":11,"value":7},{"percent":11,"value":8},{"percent":11,"value":9},{"percent":11,"value":10},{"percent":11,"value":11},{"percent":11,"value":12}]
+	[{"percent":4,"value":2},{"percent":5,"value":3},{"percent":6,"value":4},{"percent":7,"value":5},{"percent":12,"value":6},{"percent":11,"value":7},{"percent":11,"value":8},{"percent":11,"value":9},{"percent":11,"value":10},{"percent":11,"value":11},{"percent":11,"value":12}]
+	[{"percent":4,"value":2},{"percent":5,"value":3},{"percent":6,"value":4},{"percent":7,"value":5},{"percent":12,"value":6},{"percent":11,"value":7},{"percent":11,"value":8},{"percent":11,"value":9},{"percent":11,"value":10},{"percent":11,"value":11},{"percent":11,"value":12}]
+	[{"percent":4,"value":2},{"percent":5,"value":3},{"percent":6,"value":4},{"percent":7,"value":5},{"percent":12,"value":6},{"percent":11,"value":7},{"percent":11,"value":8},{"percent":11,"value":9},{"percent":11,"value":10},{"percent":11,"value":11},{"percent":11,"value":12}]
+	[{"percent":4,"value":2},{"percent":5,"value":3},{"percent":6,"value":4},{"percent":7,"value":5},{"percent":12,"value":6},{"percent":11,"value":7},{"percent":11,"value":8},{"percent":11,"value":9},{"percent":11,"value":10},{"percent":11,"value":11},{"percent":11,"value":12}]
+	[{"percent":4,"value":2},{"percent":5,"value":3},{"percent":6,"value":4},{"percent":7,"value":5},{"percent":12,"value":6},{"percent":11,"value":7},{"percent":11,"value":8},{"percent":11,"value":9},{"percent":11,"value":10},{"percent":11,"value":11},{"percent":11,"value":12}]
+	[{"percent":5,"value":2},{"percent":6,"value":3},{"percent":11,"value":4},{"percent":12,"value":5},{"percent":11,"value":6},{"percent":11,"value":7},{"percent":11,"value":8},{"percent":11,"value":9},{"percent":11,"value":10},{"percent":11,"value":11}]
+	[{"percent":5,"value":2},{"percent":6,"value":3},{"percent":11,"value":4},{"percent":12,"value":5},{"percent":11,"value":6},{"percent":11,"value":7},{"percent":11,"value":8},{"percent":11,"value":9},{"percent":11,"value":10},{"percent":11,"value":11}]
+	[{"percent":8,"value":1},{"percent":17,"value":2},{"percent":17,"value":3},{"percent":24,"value":4},{"percent":17,"value":5},{"percent":17,"value":6}]
+	[{"percent":8,"value":1},{"percent":17,"value":2},{"percent":17,"value":3},{"percent":24,"value":4},{"percent":17,"value":5},{"percent":17,"value":6}]
+	[{"percent":8,"value":1},{"percent":17,"value":2},{"percent":17,"value":3},{"percent":24,"value":4},{"percent":17,"value":5},{"percent":17,"value":6}]
+	[{"percent":8,"value":1},{"percent":17,"value":2},{"percent":17,"value":3},{"percent":25,"value":4},{"percent":16,"value":5},{"percent":17,"value":6}]

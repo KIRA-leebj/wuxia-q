@@ -1,0 +1,8 @@
+﻿java.exe : unluac v1.3.0
+At line:1 char:405
++ ... \java.exe"; & $java -jar "$root\tools\unluac-1.3.0.jar" -o "$root\dec ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (unluac v1.3.0:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  error: invalid bytecode in main 4: Constant k132097 is out of range

@@ -1,0 +1,4 @@
+newyk001	{"tid":"newyk001","name":"str_newyk001_name","desc":"str_newyk001_desc","credits":3000,"questId":"DQ061","xuezhanSkipNums":0,"saodaoNums":0}
+newyk002	{"tid":"newyk002","name":"str_newyk002_name","desc":"str_newyk002_desc","credits":6000,"questId":"DQ062","xuezhanSkipNums":1000,"saodaoNums":0}
+newyk003	{"tid":"newyk003","name":"str_newyk003_name","desc":"str_newyk003_desc","credits":9000,"questId":"DQ063","xuezhanSkipNums":3000,"saodaoNums":200}
+newyk004	{"tid":"newyk004","name":"str_newyk004_name","desc":"str_newyk004_desc","credits":18000,"questId":"DQ064","xuezhanSkipNums":5000,"saodaoNums":500}

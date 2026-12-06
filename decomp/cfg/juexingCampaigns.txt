@@ -1,0 +1,4 @@
+JXF001	{"tid":"JXF001","name":"str_JXF001_name","assetId":"VA001","type":"normal","limit":5,"reset_limit":2,"reset_credits":10,"new_mark":false,"weight":10000,"exp":100,"levels":["XD001","XD002","XD003"]}
+JXF002	{"tid":"JXF002","name":"str_JXF002_name","assetId":"HC209","type":"normal","limit":5,"reset_limit":2,"reset_credits":10,"new_mark":false,"weight":9999,"exp":100,"levels":["XD004","XD005","XD006"]}
+JXF003	{"tid":"JXF003","name":"str_JXF003_name","assetId":"HB200","type":"special","limit":5,"reset_limit":3,"reset_credits":10,"new_mark":false,"weight":2,"exp":200,"levels":["XD007","XD008","XD009"]}
+JXF004	{"tid":"JXF004","name":"str_JXF004_name","assetId":"HA019","type":"special","limit":5,"reset_limit":3,"reset_credits":10,"new_mark":false,"weight":1,"exp":200,"levels":["XD010","XD011","XD012"]}

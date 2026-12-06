@@ -1,0 +1,3 @@
+bai	<raw> 67
+total	<raw> 1000
+wan	<raw> 200

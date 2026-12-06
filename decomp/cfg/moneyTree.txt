@@ -1,0 +1,17 @@
+activity_factor	<raw> 50
+base_pkg_tid	<raw> IB727
+cond1	<raw> 700
+cond2	<raw> 4200
+cond3	<raw> 7000
+effects	{"QF001":{"tid":"QF001","name":"str_QF001_name","desc":"str_QF001_desc","weight":10000,"activity_bonus":50,"pkg_bonus":"","coin_bonus":0,"pick_nums":1,"show_nums":3},"QF002":{"tid":"QF002","name":"str_QF002_name","desc":"str_QF002_desc","weight":120000,"activity_bonus":0,"pkg_bonus":"","coin_bonus":0,"pick_nums":1,"show_nums":4},"QF003":{"tid":"QF003","name":"str_QF003_name","desc":"str_QF003_desc","weight":80000,"activity_bonus":0,"pkg_bonus":"","coin_bonus":0,"pick_nums":1,"show_nums":5},"QF004":{"tid":"QF004","name":"str_QF004_name","desc":"str_QF004_desc","weight":9000,"activity_bonus":0,"pkg_bonus":"","coin_bonus":0,"pick_nums":2,"show_nums":3},"QF005":{"tid":"QF005","name":"str_QF005_name","desc":"str_QF005_desc","weight":500,"activity_bonus":0,"pkg_bonus":"IP6746","coin_bonus":0,"pick_nums":1,"show_nums":3},"QF006":{"tid":"QF006","name":"str_QF006_name","desc":"str_QF006_desc","weight":20000,"activity_bonus":0,"pkg_bonus":"IP6747","coin_bonus":0,"pick_nums":1,"show_nums":3},"QF007":{"tid":"QF007","name":"str_QF007_name","desc":"str_QF007_desc","weight":50000,"activity_bonus":0,"pkg_bonus":"","coin_bonus":3000,"pick_nums":1,"show_nums":3},"QF008":{"tid":"QF008","name":"str_QF008_name","desc":"str_QF008_desc","weight":30000,"activity_bonus":10,"pkg_bonus":"","coin_bonus":0,"pick_nums":1,"show_nums":3}}
+free_times	<raw> 1
+max_cond	<raw> 7000
+max_times	<raw> 20
+normal_coin_bonus	<raw> 6888
+normal_credits	<raw> 228
+prayer_coin_bonus	<raw> 8888
+prayer_credits	<raw> 288
+ptid1	<raw> IP7554
+ptid2	<raw> IP7555
+ptid3	<raw> IP7556
+vip_free_times	<raw> 1

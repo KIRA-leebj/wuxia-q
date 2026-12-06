@@ -1,0 +1,15 @@
+ap	{"type":"ap","target":"ours","limit":10000,"desc":"str_ap_desc","effectId":"xianv_jilitexiao","effectSpeed":0.3,"effectScale":1.0,"effectSound":""}
+chenmo	{"type":"chenmo","target":"both","limit":10000,"desc":"str_chenmo_desc","effectId":"xianv_chenmotexiao","effectSpeed":0.45,"effectScale":1.5,"effectSound":""}
+dex	{"type":"dex","target":"ours","limit":10000,"desc":"str_dex_desc","effectId":"xianv_jilitexiao","effectSpeed":0.3,"effectScale":1.0,"effectSound":""}
+dp	{"type":"dp","target":"ours","limit":10000,"desc":"str_dp_desc","effectId":"xianv_jilitexiao","effectSpeed":0.3,"effectScale":1.0,"effectSound":""}
+fanzhen	{"type":"fanzhen","target":"ours","limit":10000,"desc":"str_fanzhen_desc","effectId":"xianv_fanzhentexiao","effectSpeed":0.3,"effectScale":0.8,"effectSound":""}
+hp	{"type":"hp","target":"ours","limit":10000,"desc":"str_hp_desc","effectId":"xianv_jilitexiao","effectSpeed":0.3,"effectScale":1.0,"effectSound":""}
+jili	{"type":"jili","target":"ours","limit":10000,"desc":"str_jili_desc","effectId":"xianv_jilitexiao","effectSpeed":0.3,"effectScale":1.0,"effectSound":""}
+jinjia	{"type":"jinjia","target":"ours","limit":10000,"desc":"str_jinjia_desc","effectId":"xianv_jinjiatexiao","effectSpeed":0.3,"effectScale":2.0,"effectSound":""}
+jinwu	{"type":"jinwu","target":"theirs","limit":10000,"desc":"str_jinwu_desc","effectId":"xianv_jinwu","effectSpeed":0.45,"effectScale":1.5,"effectSound":""}
+mihun	{"type":"mihun","target":"theirs","limit":10000,"desc":"str_mihun_desc","effectId":"xianv_mihun","effectSpeed":0.3,"effectScale":1.5,"effectSound":""}
+mp	{"type":"mp","target":"ours","limit":10000,"desc":"str_mp_desc","effectId":"xianv_jilitexiao","effectSpeed":0.3,"effectScale":1.0,"effectSound":""}
+poxu	{"type":"poxu","target":"ours","limit":10000,"desc":"str_poxu_desc","effectId":"xianv_poxutexiao","effectSpeed":0.3,"effectScale":1.0,"effectSound":""}
+shixue	{"type":"shixue","target":"ours","limit":10000,"desc":"str_shixue_desc","effectId":"xianv_shixuetexiao","effectSpeed":0.3,"effectScale":1.5,"effectSound":""}
+suilie	{"type":"suilie","target":"theirs","limit":10000,"desc":"str_suilie_desc","effectId":"xianv_suilietexiao","effectSpeed":0.8,"effectScale":1.5,"effectSound":""}
+xuruo	{"type":"xuruo","target":"theirs","limit":10000,"desc":"str_xuruo_desc","effectId":"xianv_xuruotexiao","effectSpeed":0.3,"effectScale":2.0,"effectSound":""}

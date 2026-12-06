@@ -1,0 +1,3 @@
+TI001	{"tid":"TI001","name":"str_TI001_name","desc":"str_TI001_desc","assetId":"TI002","grade":"B","timer":86400,"bonus":{"chr":342,"hunhou":512,"poji":1230}}
+TI002	{"tid":"TI002","name":"str_TI002_name","desc":"str_TI002_desc","assetId":"TI002","grade":"B","timer":86400,"bonus":{"hp":312,"mp":210,"dp":500}}
+TI003	{"tid":"TI003","name":"str_TI003_name","desc":"str_TI003_desc","assetId":"TI002","grade":"B","timer":86400,"bonus":{"ap":385,"chr":254,"zhansha":365}}

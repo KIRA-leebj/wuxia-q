@@ -1,0 +1,16 @@
+ID1031	{"tid":"ID1031","openSlot":true,"appointAttr":false,"attrType":"","washSkill":true,"gradeLimit":[2,3,4],"itemDesc":"str_jueji_item_all","washDesc":"str_jueji_describe_all"}
+ID1032	{"tid":"ID1032","openSlot":true,"appointAttr":true,"attrType":["hp"],"washSkill":true,"gradeLimit":[2,3,4],"itemDesc":"str_jueji_item_all","washDesc":"str_jueji_describe_qixue"}
+ID1033	{"tid":"ID1033","openSlot":true,"appointAttr":true,"attrType":["ap"],"washSkill":true,"gradeLimit":[2,3,4],"itemDesc":"str_jueji_item_all","washDesc":"str_jueji_describe_wuli"}
+ID1034	{"tid":"ID1034","openSlot":true,"appointAttr":true,"attrType":["mp"],"washSkill":true,"gradeLimit":[2,3,4],"itemDesc":"str_jueji_item_all","washDesc":"str_jueji_describe_neili"}
+ID1035	{"tid":"ID1035","openSlot":true,"appointAttr":true,"attrType":["dex"],"washSkill":true,"gradeLimit":[2,3,4],"itemDesc":"str_jueji_item_all","washDesc":"str_jueji_describe_shenfa"}
+ID1036	{"tid":"ID1036","openSlot":true,"appointAttr":true,"attrType":["dp"],"washSkill":true,"gradeLimit":[2,3,4],"itemDesc":"str_jueji_item_all","washDesc":"str_jueji_describe_fangyu"}
+ID1037	{"tid":"ID1037","openSlot":true,"appointAttr":true,"attrType":["hr"],"washSkill":true,"gradeLimit":[2,3,4],"itemDesc":"str_jueji_item_all","washDesc":"str_jueji_describe_mingzhong"}
+ID1038	{"tid":"ID1038","openSlot":true,"appointAttr":true,"attrType":["dr"],"washSkill":true,"gradeLimit":[2,3,4],"itemDesc":"str_jueji_item_all","washDesc":"str_jueji_describe_shanbi"}
+ID1039	{"tid":"ID1039","openSlot":true,"appointAttr":true,"attrType":["chr"],"washSkill":true,"gradeLimit":[2,3,4],"itemDesc":"str_jueji_item_all","washDesc":"str_jueji_describe_baoji"}
+ID1040	{"tid":"ID1040","openSlot":true,"appointAttr":true,"attrType":["crr"],"washSkill":true,"gradeLimit":[2,3,4],"itemDesc":"str_jueji_item_all","washDesc":"str_jueji_describe_kangbao"}
+ID1041	{"tid":"ID1041","openSlot":true,"appointAttr":true,"attrType":["cm"],"washSkill":true,"gradeLimit":[2,3,4],"itemDesc":"str_jueji_item_all","washDesc":"str_jueji_describe_huixin"}
+ID979	{"tid":"ID979","openSlot":true,"appointAttr":false,"attrType":"","washSkill":true,"gradeLimit":[2,3,4],"itemDesc":"str_xilian_item_all","washDesc":"str_xilian_describe_all"}
+ID980	{"tid":"ID980","openSlot":false,"appointAttr":true,"attrType":false,"washSkill":true,"gradeLimit":[2,3],"itemDesc":"str_xilian_item_value","washDesc":"str_xilian_describe_value"}
+ID981	{"tid":"ID981","openSlot":true,"appointAttr":true,"attrType":["hp","mp"],"washSkill":true,"gradeLimit":[3,4],"itemDesc":"str_xilian_item_value","washDesc":"str_xilian_describe_value"}
+ID982	{"tid":"ID982","openSlot":false,"appointAttr":false,"attrType":"","washSkill":false,"gradeLimit":"","itemDesc":"str_xilian_item_value","washDesc":"str_xilian_describe_value"}
+ID983	{"tid":"ID983","openSlot":false,"appointAttr":true,"attrType":["ap","dex"],"washSkill":false,"gradeLimit":"","itemDesc":"str_xilian_item_value","washDesc":"str_xilian_describe_value"}

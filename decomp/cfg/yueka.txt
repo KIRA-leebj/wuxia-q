@@ -1,0 +1,3 @@
+yueka001	{"tid":"yueka001","name":"str_yueka001_name","desc":"str_yueka001_desc","credits":30,"coins":250000,"skipCombat":false,"questId":"DQ001"}
+yueka002	{"tid":"yueka002","name":"str_yueka002_name","desc":"str_yueka002_desc","credits":300,"coins":500000,"skipCombat":true,"questId":"DQ002"}
+yueka003	{"tid":"yueka003","name":"str_yueka003_name","desc":"str_yueka003_desc","credits":450,"coins":800000,"skipCombat":true,"questId":"DQ003"}

@@ -1,0 +1,4 @@
+rmbStore302	{"weight":1,"itemId":"IB1714","num":1,"status":2,"needVip":0,"price":1,"specialPrice":0,"startTime":0,"endTime":0,"type":"package","disable":false}
+rmbStore303	{"weight":2,"itemId":"IB1719","num":1,"status":2,"needVip":0,"price":1,"specialPrice":0,"startTime":0,"endTime":0,"type":"none","disable":false}
+rmbStore304	{"weight":3,"itemId":"IB1721","num":1,"status":2,"needVip":0,"price":1,"specialPrice":0,"startTime":0,"endTime":0,"type":"none","disable":false}
+rmbStore305	{"weight":4,"itemId":"IB1723","num":1,"status":2,"needVip":0,"price":1,"specialPrice":0,"startTime":0,"endTime":0,"type":"none","disable":false}
