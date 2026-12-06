@@ -7,8 +7,9 @@
 
 ## 一分钟上手
 
-1. MuMu 模拟器里安装修改后的 APK：`build\signed5\mly-nolimit-aligned-debugSigned.apk`
-   （压缩包里放在 `apk\武侠Q传-修改版.apk`）。
+1. MuMu 模拟器里安装修改后的 APK：本机在 `build\signed5\mly-nolimit-aligned-debugSigned.apk`；
+   GitHub 上在 [Releases](https://github.com/KIRA-leebj/wuxia-q/releases)
+   （`wuxiaq-mly-6.0.0.43-modified.apk`，191 MB，超过仓库单文件上限所以不在代码里）。
 2. 在 PowerShell 里运行：
 
    ```powershell
@@ -34,7 +35,11 @@
 | `tools\remap_ops.ps1` | Lua 字节码 opcode 重映射（反编译前置步骤） |
 | `decomp\cfg\` | 解密后的全部配置表（弟子、装备、关卡、敌人、修炼……） |
 | `docs\` | 技术笔记、功能状态、版本对比、工作总结 |
-| `build\mly\` | apktool 解包后的客户端工程（未进压缩包，太大；可由 APK 重新解出） |
+| `tools\release.ps1` | 把大文件（APK）传到 GitHub Release |
+| `build\mly\` | apktool 解包后的客户端工程（只在本机，不进仓库；可由 APK 重新解出） |
+
+不在仓库里、需要自己准备的第三方工具：JDK 17、`apktool.jar`、`uber-apk-signer.jar`、`unluac.jar`
+（本机在 `tools\` 下）。只玩游戏用不到它们，重新打包 APK 或反编译时才需要。
 
 ## 我定的规则（服务器已照做）
 
