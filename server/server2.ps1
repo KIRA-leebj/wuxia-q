@@ -906,9 +906,15 @@ $script:handler = {
     }
     return '{"id":"' + $f.id + '","tid":"' + $f.tid + '","level":' + $lv + $extra + '}'
   }
-  function H-KoujueJ($tid) {
+  function H-KoujueJ($tid, $instId) {
     # level comes from the save's kjl map (written by 199 rpcUpgradeKoujue). It used to be hardcoded
     # to 1, so the upgrade screen treated every koujue as a level-1 entry and could not compose.
+    #
+    # instId lets one cfg row appear as several inventory copies: the koujue upgrade screen only lists
+    # candidates where `entry.tid == data.tid` while skipping `entry.id == data.id`, and the save keeps
+    # koujues as tid -> count. Emitting id = tid for every copy made the only same-tid entry "self",
+    # so the consume list was always empty. Copies 2..N now get id "<tid>#2", "<tid>#3", ...
+    if (-not $instId) { $instId = $tid }
     $c = H-CfgRow 'koujue' $tid
     $lv = 1
     $s3 = $script:cur
@@ -919,7 +925,7 @@ $script:handler = {
       $idx = [Math]::Min($lv - 1, $lvls.Count - 1)
       if ($idx -ge 0) { $ben = '{"' + $c.attr + '":' + [double]$lvls[$idx].minValue + '}' }
     }
-    return '{"id":"' + $tid + '","tid":"' + $tid + '","level":' + $lv + ',"benefit":' + $ben + '}'
+    return '{"id":"' + $instId + '","tid":"' + $tid + '","level":' + $lv + ',"benefit":' + $ben + '}'
   }
   # ---- reusable battle machinery (PvE campaign, arena, rob, rival fights) ----
   # side-1 units from the deployed slots (the hero object already carries the training-ground bonus)
@@ -1474,7 +1480,15 @@ $script:handler = {
         foreach ($e in @($st.equips)) { if ($e -and $e.id) { $eqParts += ('"' + $e.id + '":' + (H-Equip $e)) } }
         $equipsJ = '{' + ($eqParts -join ',') + '}'
         $kjParts = @()
-        foreach ($kp in $st.koujues.PSObject.Properties) { $kjParts += ('"' + $kp.Name + '":' + (H-KoujueJ $kp.Name)) }
+        foreach ($kp in $st.koujues.PSObject.Properties) {
+          $kn = [string]$kp.Name
+          $kc = 0; try { $kc = [int]$kp.Value } catch {}
+          if ($kc -le 0) { $kc = 1 }
+          for ($ki = 0; $ki -lt $kc; $ki++) {
+            $inst = $kn; if ($ki -gt 0) { $inst = $kn + '#' + ($ki + 1) }
+            $kjParts += ('"' + $inst + '":' + (H-KoujueJ $kn $inst))
+          }
+        }
         $koujuesJ = '{' + ($kjParts -join ',') + '}'
         $storyJ = 'false'; if ($st.hero) { $storyJ = 'true' }
         $record = '{"version":1,"storyPlayed":' + $storyJ + ',"campaignRaidsNum":10,"dailySignUp":{"lastTime":0},"jianzhong":{"leftNum":0},"nextPickTimes":[0,0,0],"remainPicks":[5,1,1],"firstPaidPick":{"A":true,"B":true,"firstFree":true},"tenPicksValue":0,"continuousRewards":{"rewards":{}},"ftueDone":true,"login":{"creditBonus":0,"totalLoginDays":1}}'
@@ -3498,27 +3512,37 @@ $script:handler = {
         H-Log "koujue remove hid=$hid slot=$slot removed=$removed"
       }
       if ($type -eq 199 -and $json -match '"kid"') {
-        # rpcUpgradeKoujue {kid, consumes}: eat duplicate koujue to level it up
+        # rpcUpgradeKoujue {kid, consumed[]}: eat duplicate koujue copies to level one up.
+        # kid/consumed are INSTANCE ids ("koujue001", "koujue001#2", ...); the cfg row is the part
+        # before '#'. The reply must carry the real tid or the client looks up a nonexistent cfg row.
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
         $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
         $kid = [string]$rq.kid
+        $cons = @()
+        foreach ($fn in @('consumed', 'consumes')) {
+          if (H-Has $rq $fn) { foreach ($c in @($rq.$fn)) { if ($c) { $cons += [string]$c } } }
+        }
+        $tid = ($kid -split '#')[0]
         $lv = 1
-        if (H-Has $st 'kjl') { if (H-Has $st.kjl $kid) { $lv = [int]$st.kjl.$kid } }
-        $cons = @(); if (H-Has $rq 'consumes') { foreach ($c in @($rq.consumes)) { if ($c) { $cons += [string]$c } } }
+        if (H-Has $st 'kjl') { if (H-Has $st.kjl $tid) { $lv = [int]$st.kjl.$tid } }
         $lv = $lv + [Math]::Max(1, $cons.Count)
         if (-not (H-Has $st 'kjl')) { H-Prop $st 'kjl' ([pscustomobject]@{}) }
-        H-Prop $st.kjl $kid $lv
+        H-Prop $st.kjl $tid $lv
+        # consume the spent copies from the bag (they are extra copies of the same tid)
+        $have = H-BagGet $st.koujues $tid
+        $eat = @($cons | Where-Object { ($_ -split '#')[0] -eq $tid }).Count
+        if ($eat -gt 0 -and $have -gt 0) { H-BagSet $st.koujues $tid ([Math]::Max(1, $have - $eat)) }
         H-Save $st
-        $c = H-CfgRow 'koujue' $kid
+        $c = H-CfgRow 'koujue' $tid
         $ben = '{}'
         if ($c -and $c.attr -and $c.levels) {
           $lvls = @($c.levels)
           $idx = [Math]::Min($lv - 1, $lvls.Count - 1)
           if ($idx -ge 0) { $ben = '{"' + $c.attr + '":' + [double]$lvls[$idx].minValue + '}' }
         }
-        $resp = '{"success":true,"koujue":{"id":"' + $kid + '","tid":"' + $kid + '","level":' + $lv + ',"benefit":' + $ben + '},"hero":' + (H-HeroAny $st ([string]$st.hero)) + ',"chief":' + (H-Chief $st) + $tail
-        H-Log "koujue upgrade kid=$kid -> level $lv"
+        $resp = '{"success":true,"koujue":{"id":"' + $kid + '","tid":"' + $tid + '","level":' + $lv + ',"benefit":' + $ben + '},"hero":' + (H-HeroAny $st ([string]$st.hero)) + ',"chief":' + (H-Chief $st) + $tail
+        H-Log "koujue upgrade kid=$kid (tid=$tid) -> level $lv, ate $eat"
       }
       if ($type -eq 200 -and $json -match '"kid"') {
         # rpcCastKoujue {kid}: re-roll a koujue into a new one
