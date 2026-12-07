@@ -146,6 +146,12 @@ $script:handler = {
           foreach ($bagName in @('parts', 'koujues', 'gems', 'tlv', 'xst')) {
             if (-not ($o.PSObject.Properties.Name -contains $bagName) -or -not $o.$bagName) { $o | Add-Member -NotePropertyName $bagName -NotePropertyValue ([pscustomobject]@{}) -Force }
           }
+          # template: every koujue row from the cfg, at least 3 copies each (the upgrade screen eats duplicates)
+          for ($kq = 1; $kq -le 17; $kq++) {
+            $kqn = 'koujue' + $kq.ToString('D3')
+            $kqc = 0; if ($o.koujues.PSObject.Properties.Name -contains $kqn) { try { $kqc = [int]$o.koujues.$kqn } catch {} }
+            if ($kqc -lt 3) { $o.koujues | Add-Member -NotePropertyName $kqn -NotePropertyValue 3 -Force }
+          }
           foreach ($listName in @('skills', 'forms', 'ss')) {
             if (-not ($o.PSObject.Properties.Name -contains $listName)) { $o | Add-Member -NotePropertyName $listName -NotePropertyValue @() }
           }
@@ -3623,7 +3629,9 @@ $script:handler = {
         $tid = ($kid -split '#')[0]
         $lv = 1
         if (H-Has $st 'kjl') { if (H-Has $st.kjl $tid) { $lv = [int]$st.kjl.$tid } }
-        $lv = $lv + [Math]::Max(1, $cons.Count)
+        $lv = $lv + 1
+        $kc0 = H-CfgRow 'koujue' $tid
+        if ($kc0 -and $kc0.levels) { $kmx = @($kc0.levels).Count; if ($kmx -gt 0 -and $lv -gt $kmx) { $lv = $kmx } }
         if (-not (H-Has $st 'kjl')) { H-Prop $st 'kjl' ([pscustomobject]@{}) }
         H-Prop $st.kjl $tid $lv
         # consume the spent copies from the bag (they are extra copies of the same tid)
