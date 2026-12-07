@@ -907,10 +907,19 @@ $script:handler = {
     return '{"id":"' + $f.id + '","tid":"' + $f.tid + '","level":' + $lv + $extra + '}'
   }
   function H-KoujueJ($tid) {
+    # level comes from the save's kjl map (written by 199 rpcUpgradeKoujue). It used to be hardcoded
+    # to 1, so the upgrade screen treated every koujue as a level-1 entry and could not compose.
     $c = H-CfgRow 'koujue' $tid
+    $lv = 1
+    $s3 = $script:cur
+    if ($s3 -and (H-Has $s3 'kjl') -and (H-Has $s3.kjl $tid)) { $lv = [Math]::Max(1, [int]$s3.kjl.$tid) }
     $ben = '{}'
-    if ($c -and $c.attr -and $c.levels) { $ben = '{"' + $c.attr + '":' + [double](@($c.levels)[0].minValue) + '}' }
-    return '{"id":"' + $tid + '","tid":"' + $tid + '","level":1,"benefit":' + $ben + '}'
+    if ($c -and $c.attr -and $c.levels) {
+      $lvls = @($c.levels)
+      $idx = [Math]::Min($lv - 1, $lvls.Count - 1)
+      if ($idx -ge 0) { $ben = '{"' + $c.attr + '":' + [double]$lvls[$idx].minValue + '}' }
+    }
+    return '{"id":"' + $tid + '","tid":"' + $tid + '","level":' + $lv + ',"benefit":' + $ben + '}'
   }
   # ---- reusable battle machinery (PvE campaign, arena, rob, rival fights) ----
   # side-1 units from the deployed slots (the hero object already carries the training-ground bonus)
