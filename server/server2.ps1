@@ -267,7 +267,7 @@ $script:handler = {
     # adds four soul stones (see H-Load)
     @{ ID1315 = 999; ID1316 = 999; ID1317 = 999; ID1319 = 999 },
     # equip forge and skill tp / wash materials; this pack also adds coins and gems (see H-Load)
-    @{ ID069 = 999; ID522 = 999; ID003 = 999; ID181 = 99; ID197 = 99; ID215 = 999; ID216 = 999; ID217 = 999; ID218 = 999; ID235 = 99; ID775 = 99; ID068 = 99; ID078 = 99; ID773 = 99; ID774 = 99; ID038 = 99; ID793 = 99; ID794 = 99; ID795 = 99; ID951 = 999; ID952 = 999; ID953 = 999; ID954 = 999; ID955 = 999; ID956 = 999; ID957 = 999; ID958 = 999; ID971 = 99; ID972 = 99; ID973 = 99; ID979 = 99; ID980 = 99 }
+    @{ ID242 = 9; ID243 = 9; ID244 = 9; ID069 = 999; ID522 = 999; ID003 = 999; ID181 = 99; ID197 = 99; ID215 = 999; ID216 = 999; ID217 = 999; ID218 = 999; ID235 = 99; ID775 = 99; ID068 = 99; ID078 = 99; ID773 = 99; ID774 = 99; ID038 = 99; ID793 = 99; ID794 = 99; ID795 = 99; ID951 = 999; ID952 = 999; ID953 = 999; ID954 = 999; ID955 = 999; ID956 = 999; ID957 = 999; ID958 = 999; ID971 = 99; ID972 = 99; ID973 = 99; ID979 = 99; ID980 = 99 }
   )
   # soul stones (hero "hunshi" button): two kinds, SS001 attack / SS002 defence, 8 rolled attributes each.
   # Save field "ss": [{id, tid, hid, at:[{t: cfg attr tid, v: value}]}]. Only the plain attributes are
@@ -928,11 +928,26 @@ $script:handler = {
     }
     return '{"id":"' + $f.id + '","tid":"' + $f.tid + '","level":' + $lv + $extra + '}'
   }
-  function H-KoujueJ($tid) {
+  function H-KoujueJ($tid, $instId) {
+    # level comes from the save's kjl map (written by 199 rpcUpgradeKoujue). It used to be hardcoded
+    # to 1, so the upgrade screen treated every koujue as a level-1 entry and could not compose.
+    #
+    # instId lets one cfg row appear as several inventory copies: the koujue upgrade screen only lists
+    # candidates where `entry.tid == data.tid` while skipping `entry.id == data.id`, and the save keeps
+    # koujues as tid -> count. Emitting id = tid for every copy made the only same-tid entry "self",
+    # so the consume list was always empty. Copies 2..N now get id "<tid>#2", "<tid>#3", ...
+    if (-not $instId) { $instId = $tid }
     $c = H-CfgRow 'koujue' $tid
+    $lv = 1
+    $s3 = $script:cur
+    if ($s3 -and (H-Has $s3 'kjl') -and (H-Has $s3.kjl $tid)) { $lv = [Math]::Max(1, [int]$s3.kjl.$tid) }
     $ben = '{}'
-    if ($c -and $c.attr -and $c.levels) { $ben = '{"' + $c.attr + '":' + [double](@($c.levels)[0].minValue) + '}' }
-    return '{"id":"' + $tid + '","tid":"' + $tid + '","level":1,"benefit":' + $ben + '}'
+    if ($c -and $c.attr -and $c.levels) {
+      $lvls = @($c.levels)
+      $idx = [Math]::Min($lv - 1, $lvls.Count - 1)
+      if ($idx -ge 0) { $ben = '{"' + $c.attr + '":' + [double]$lvls[$idx].minValue + '}' }
+    }
+    return '{"id":"' + $instId + '","tid":"' + $tid + '","level":' + $lv + ',"benefit":' + $ben + '}'
   }
   # ---- reusable battle machinery (PvE campaign, arena, rob, rival fights) ----
   # side-1 units from the deployed slots (the hero object already carries the training-ground bonus)
@@ -1033,8 +1048,9 @@ $script:handler = {
     # main_hero_awaked must be a BOOLEAN false: 0 is truthy in Lua and would send the client looking
     # for the "awakened" hero asset (awake_hero cfg), which has no entry for an ordinary hero.
     # The rival detail panel is FormationInfoView: its initSlots/initInfo read playerData.slots
-    # (TOP level, not formation.slots), playerData.formation.{tid,level}, and the win/lose tallies.
-    return '{"id":"' + $r.id + '","name":"' + $r.name + '","mainHero":"' + $r.mainHero + '","main_hero_awaked":false,"arenaLevel":' + [int]$r.arenaLevel + ',"rank":' + [int]$r.rank + ',"arenaRank":' + [int]$r.rank + ',"level":' + [int]$r.level + ',"score":' + [int]([Math]::Max(100, 3000 - 40 * [int]$r.rank)) + ',"win":300,"lose":0,"draw":0,"heimaNum":0,"totalValue":999999,"chief":{"id":"' + $r.id + '","name":"' + $r.name + '","zone":1,' + '"level":' + [int]$r.level + '},"slots":["' + $r.mainHero + '",null,null,null,null,null,null],"formation":{"tid":"FA000","level":1,"slots":["' + $r.mainHero + '",null,null,null,null,null,null]}}'
+    # (TOP level, not formation.slots), playerData.formation.{tid,level}, the win/lose tallies,
+    # and rivalData.arenaExp + rivalData.arenaLevel for the level progress bar.
+    return '{"id":"' + $r.id + '","name":"' + $r.name + '","mainHero":"' + $r.mainHero + '","main_hero_awaked":false,"arenaLevel":' + [int]$r.arenaLevel + ',"arenaExp":0,"rank":' + [int]$r.rank + ',"arenaRank":' + [int]$r.rank + ',"level":' + [int]$r.level + ',"score":' + [int]([Math]::Max(100, 3000 - 40 * [int]$r.rank)) + ',"win":300,"lose":0,"draw":0,"heimaNum":0,"totalValue":999999,"chief":{"id":"' + $r.id + '","name":"' + $r.name + '","zone":1,' + '"level":' + [int]$r.level + '},"slots":["' + $r.mainHero + '",null,null,null,null,null,null],"formation":{"tid":"FA000","level":1,"slots":["' + $r.mainHero + '",null,null,null,null,null,null]}}'
   }
   function H-RivalsEnsure($st) {
     if (-not ($st.PSObject.Properties.Name -contains 'ar') -or -not $st.ar -or @($st.ar).Count -lt 9) {
@@ -1180,10 +1196,12 @@ $script:handler = {
     }
     $heroes = '{' + ($hp -join ',') + '}'
     # the summit runs three line-ups ("dianfeng san tao"); the prep screen indexes teams[1..3]
-    $teamJ = '{"slots":[' + ($slotJ -join ',') + '],"heroes":' + $heroes + ',"zhuwei":{"slots":[{},{},{}],"positions":[],"saved_slots":[]}}'
-    $teamEmpty = '{"slots":[null,null,null,null,null,null,null],"heroes":{},"zhuwei":{"slots":[{},{},{}],"positions":[],"saved_slots":[]}}'
+    $teamJ = '{"slots":[' + ($slotJ -join ',') + '],"heroes":' + $heroes + ',"zhuwei":{"slots":[],"positions":[],"saved_slots":[]},"koujueSlots":[]}'
+    $teamEmpty = '{"slots":[null,null,null,null,null,null,null],"heroes":{},"zhuwei":{"slots":[],"positions":[],"saved_slots":[]},"koujueSlots":[]}'
     $teamsJ = '[' + $teamJ + ',' + $teamEmpty + ',' + $teamEmpty + ']'
-    $zw = '{"slots":[{},{},{}],"positions":[],"saved_slots":[]}'
+    # zhuwei slots must be an ARRAY OF OBJECTS or empty: a bare null element becomes a Lua userdata
+    # and ZhuweiUtil.isHeroInZhuwei() does slot.actualHid -> "attempt to index a userdata value".
+    $zw = '{"slots":[],"positions":[],"saved_slots":[]}'
     return '{"lastRankPoints":' + $rp + ',"rank":0,"rankPoints":' + $rp + ',"attPoints":' + $ap + ',"combatNum":' + $cn + ',"joinNum":' + $jn + ',"recordWinNumAnother":' + $wn + ',"heroes":' + $heroes + ',"heroines":{},"teams":' + $teamsJ + ',"zhuwei":' + $zw + ',"storeItemRecord":{},"lastDbRank":0,"lastUpdateSummitId":0,"lastBonusSummitId":0,"lastNewbieBonusSummitId":0,"dingjiWinNum":0,"dingjiNum":0}'
   }
   # ---- book store ("menpai miji": the summit / formation screens need it) ----
@@ -1504,12 +1522,20 @@ $script:handler = {
         foreach ($e in @($st.equips)) { if ($e -and $e.id) { $eqParts += ('"' + $e.id + '":' + (H-Equip $e)) } }
         $equipsJ = '{' + ($eqParts -join ',') + '}'
         $kjParts = @()
-        foreach ($kp in $st.koujues.PSObject.Properties) { $kjParts += ('"' + $kp.Name + '":' + (H-KoujueJ $kp.Name)) }
+        foreach ($kp in $st.koujues.PSObject.Properties) {
+          $kn = [string]$kp.Name
+          $kc = 0; try { $kc = [int]$kp.Value } catch {}
+          if ($kc -le 0) { $kc = 1 }
+          for ($ki = 0; $ki -lt $kc; $ki++) {
+            $inst = $kn; if ($ki -gt 0) { $inst = $kn + '#' + ($ki + 1) }
+            $kjParts += ('"' + $inst + '":' + (H-KoujueJ $kn $inst))
+          }
+        }
         $koujuesJ = '{' + ($kjParts -join ',') + '}'
         $storyJ = 'false'; if ($st.hero) { $storyJ = 'true' }
         $record = '{"version":1,"storyPlayed":' + $storyJ + ',"campaignRaidsNum":10,"dailySignUp":{"lastTime":0},"jianzhong":{"leftNum":0},"nextPickTimes":[0,0,0],"remainPicks":[5,1,1],"firstPaidPick":{"A":true,"B":true,"firstFree":true},"tenPicksValue":0,"continuousRewards":{"rewards":{}},"ftueDone":true,"login":{"creditBonus":0,"totalLoginDays":1}}'
         $mtree = '{"in_time":0,"normal_times":0,"prayer_times":0,"left_boxes":0,"last_prayer_bonus":0,"redeemed_pkg":[],"activity":1,"end_time":' + ($now + 86400 * 7) + ',"boxes":[],"conf":{"max_times":3,"max_cond":3,"special":false,"free_times":0,"vip_free_times":0,"prayer_credits":0,"normal_credits":0,"effects":[],"items":{"1":{"limit":1,"name":"str_yuanbao","icon":"icn_yuanbb3"}},"week_day":0,"day_time":0}}'
-        $resp = '{"success":true,"chief":' + $chief + ',"openStores":{},"record":' + $record + ',"campaigns":' + $camps + ',"moneyTree":' + $mtree + ',"jianghu":{"code":"WXQ001","invited":[],"redeemed_bonus":[],"can_redeem":[]},"summit":' + (H-SummitJ $st) + ',"juxian":{"soulPoint":0,"duration":0,"lastUpdateTime":0},"zhuwei":' + (H-ZwJ $st) + ',"vip":{"packageItem":{},"normalItem":{},"vipItem":{},"freeHeroes":[]},"tianxia":{"no_season_config":true,"season_begin_time":0,"season_end_time":0},"xuezhan":{"totalFights":0,"stars":{},"numScrolls":{},"lastFightTime":0,"dailyLimit":0,"attGiven":{},"attributes":[],"tripleBonus":{}},"yudong":{"lastUpdateTime":0,"leftNum":0,"opened":true,"ticket":0,"freeRefreshNum":0,"useRefreshNum":0,"storeItemRecord":{},"tools":{},"attributes":{}},"newyueka":{"cards":["newyk004"],"totalCredits":18000,"surplusTime":0},"arena":' + (H-ArenaJ $st) + ',"xiulian":' + (H-XiulianJ $st) + ',"cantloss":{"yuanshen":0,"nextBossTid":"","curBossTid":"","bossStatus":"","nextBossSpawnTime":0,"bossExpireTime":0},"heroes":' + $heroesJ + $slotsJ + $slots2J + ',"items":' + (H-BagJ $st.items) + ',"limitedItems":{},"newyuekaItems":{},"equips":' + $equipsJ + ',"timedEquips":{},"skills":' + (H-ListJ $st.skills 'H-SkillJ') + ',"formations":' + (H-ListJ $st.forms 'H-FormJ') + $(if ($st.fid) { ',"currentFid":"' + [string]$st.fid + '"' } else { '' }) + ',"parts":' + (H-BagJ $st.parts) + ',"doubleGems":{},"soulStones":' + (H-StonesJ $st) + ',"gems":' + (H-BagJ $st.gems) + ',"koujues":' + $koujuesJ + ',"souls":' + (H-BagJ $st.souls) + ',"bookStore":' + (H-BookStoreJ $st) + ',"eventInfo":' + (H-EventInfoJ $st) + ',"dailyChargeReward":{"enabled":false},"trade":{},"dailySignUp":{"level":1},"activity":{},"quests":' + (H-QuestsJ $st $false) + ',"questCounters":{},"dailyQuests":' + (H-DailyQuestsJ $st $false) + ',"dailyQuestCounters":{},"oldPlayerQuests":{},"oldPlayerCounters":{},"friends":[],"rivals":[],"mails":[],"fights":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $resp = '{"success":true,"chief":' + $chief + ',"openStores":{},"record":' + $record + ',"campaigns":' + $camps + ',"moneyTree":' + $mtree + ',"jianghu":{"code":"WXQ001","invited":[],"redeemed_bonus":[],"can_redeem":[]},"summit":' + (H-SummitJ $st) + ',"juxian":{"soulPoint":0,"duration":0,"lastUpdateTime":0},"zhuwei":' + (H-ZwJ $st) + ',"vip":{"packageItem":{},"normalItem":{},"vipItem":{},"freeHeroes":[]},"tianxia":{"no_season_config":true,"season_begin_time":0,"season_end_time":0},"xuezhan":{"totalFights":0,"stars":{},"numScrolls":{},"lastFightTime":0,"dailyLimit":0,"attGiven":{},"attributes":[],"tripleBonus":{}},"yudong":{"lastUpdateTime":0,"leftNum":0,"opened":true,"ticket":0,"freeRefreshNum":0,"useRefreshNum":0,"storeItemRecord":{},"tools":{},"attributes":{}},"newyueka":{"cards":["newyk004"],"totalCredits":18000,"surplusTime":0},"arena":' + (H-ArenaJ $st) + ',"xiulian":' + (H-XiulianJ $st) + ',"cantloss":{"yuanshen":0,"nextBossTid":"","curBossTid":"","bossStatus":"","nextBossSpawnTime":0,"bossExpireTime":0},"heroes":' + $heroesJ + $slotsJ + $slots2J + ',"items":' + (H-BagJ $st.items) + ',"limitedItems":{},"newyuekaItems":{},"equips":' + $equipsJ + ',"timedEquips":{},"skills":' + (H-ListJ $st.skills 'H-SkillJ') + ',"formations":' + (H-ListJ $st.forms 'H-FormJ') + $(if ($st.fid) { ',"currentFid":"' + [string]$st.fid + '"' } else { '' }) + ',"parts":' + (H-BagJ $st.parts) + ',"doubleGems":{},"soulStones":' + (H-StonesJ $st) + ',"gems":' + (H-BagJ $st.gems) + ',"koujues":' + $koujuesJ + ',"koujueSlots":[],"souls":' + (H-BagJ $st.souls) + ',"bookStore":' + (H-BookStoreJ $st) + ',"eventInfo":' + (H-EventInfoJ $st) + ',"dailyChargeReward":{"enabled":false},"trade":{},"dailySignUp":{"level":1},"activity":{},"quests":' + (H-QuestsJ $st $false) + ',"questCounters":{},"dailyQuests":' + (H-DailyQuestsJ $st $false) + ',"dailyQuestCounters":{},"oldPlayerQuests":{},"oldPlayerCounters":{},"friends":[],"rivals":[],"mails":[],"fights":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         H-Log "gamedata reply hero=$($st.hero) level=$($st.level) credits=$($st.credits) equips=$($eqParts.Count) campaigns=$camps"
       }
       if ($type -eq 62) {
@@ -2839,7 +2865,9 @@ $script:handler = {
           H-Save $st
           $hj = H-HeroAny $st $hid
           $left = $have - $num
-          $resp = '{"success":true,"hero":' + $hj + ',"item":{"tid":"' + $item + '","count":' + $left + '}' + $tail
+          # rpcPassExpDrug's callback does `for tid, it in pairs(reply.item)` and calls
+          # updateItem(tid, it), so `item` must be a MAP KEYED BY TID, not a single {tid,count} object.
+          $resp = '{"success":true,"hero":' + $hj + ',"item":{"' + $item + '":{"tid":"' + $item + '","count":' + $left + '}},"items":' + (H-BagJ $st.items) + $tail
           H-Log "exp pill $item x$num -> $hid"
         }
       }
@@ -3083,12 +3111,19 @@ $script:handler = {
         $resp = '{"success":true,"arena":' + (H-ArenaJ2 $st) + ',"top10":[' + ($t10j -join ',') + '],"rivals":[' + ($norj -join ',') + ']' + $tail
         H-Log "arena rivals: top10=$($t10.Count) normal=$($nor.Count)"
       }
-      if ($type -eq 137 -and $json -match '"enemyId"') {
-        # rpcArenaCombat {enemyId, data}: fight the chosen rival, always win, rank/score improve
+      if ($type -eq 137) {
+        # rpcArenaCombat: fight the chosen rival, always win, rank/score improve.
+        # The request shape varies: sometimes {enemyId, data}, sometimes only the rival object
+        # as "data" (the client echoes back the row we handed it), so accept either.
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
         $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
-        $eid = [string]$rq.enemyId
+        $eid = ''
+        if ($rq) {
+          if (H-Has $rq 'enemyId' -and $rq.enemyId) { $eid = [string]$rq.enemyId }
+          elseif (H-Has $rq 'data' -and $rq.data -and (H-Has $rq.data 'id')) { $eid = [string]$rq.data.id }
+          elseif (H-Has $rq 'id' -and $rq.id) { $eid = [string]$rq.id }
+        }
         $rv = H-RivalsEnsure $st
         $rival = $null
         foreach ($r in $rv) { if ([string]$r.id -eq $eid) { $rival = $r } }
@@ -3409,7 +3444,7 @@ $script:handler = {
         $rv = H-RivalsEnsure $st
         $k = 2
         foreach ($r in $rv) { if ($k -gt 10) { break }; $t10 += ('["u:' + $r.id + '_z:1",' + [int]([Math]::Max(10, $rp - $k * 7)) + ',"' + $r.name + '",' + [int]$r.level + ']'); $k++ }
-        $resp = '{"success":true,"summit":' + (H-SummitJ $st) + ',"summitTopTen":[' + ($t10 -join ',') + '],"zhuwei":{"slots":[{},{},{}],"positions":[],"saved_slots":[]},"heroes":{},"lastTopTen":[]' + $tail
+        $resp = '{"success":true,"summit":' + (H-SummitJ $st) + ',"summitTopTen":[' + ($t10 -join ',') + '],"zhuwei":{"slots":[],"positions":[],"saved_slots":[]},"heroes":{},"lastTopTen":[]' + $tail
         H-Log "summit upload join=$($jn + 1) top10=$($t10.Count)"
       }
       if ($type -eq 304) {
@@ -3574,27 +3609,37 @@ $script:handler = {
         H-Log "koujue remove hid=$hid slot=$slot removed=$removed"
       }
       if ($type -eq 199 -and $json -match '"kid"') {
-        # rpcUpgradeKoujue {kid, consumes}: eat duplicate koujue to level it up
+        # rpcUpgradeKoujue {kid, consumed[]}: eat duplicate koujue copies to level one up.
+        # kid/consumed are INSTANCE ids ("koujue001", "koujue001#2", ...); the cfg row is the part
+        # before '#'. The reply must carry the real tid or the client looks up a nonexistent cfg row.
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
         $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
         $kid = [string]$rq.kid
+        $cons = @()
+        foreach ($fn in @('consumed', 'consumes')) {
+          if (H-Has $rq $fn) { foreach ($c in @($rq.$fn)) { if ($c) { $cons += [string]$c } } }
+        }
+        $tid = ($kid -split '#')[0]
         $lv = 1
-        if (H-Has $st 'kjl') { if (H-Has $st.kjl $kid) { $lv = [int]$st.kjl.$kid } }
-        $cons = @(); if (H-Has $rq 'consumes') { foreach ($c in @($rq.consumes)) { if ($c) { $cons += [string]$c } } }
+        if (H-Has $st 'kjl') { if (H-Has $st.kjl $tid) { $lv = [int]$st.kjl.$tid } }
         $lv = $lv + [Math]::Max(1, $cons.Count)
         if (-not (H-Has $st 'kjl')) { H-Prop $st 'kjl' ([pscustomobject]@{}) }
-        H-Prop $st.kjl $kid $lv
+        H-Prop $st.kjl $tid $lv
+        # consume the spent copies from the bag (they are extra copies of the same tid)
+        $have = H-BagGet $st.koujues $tid
+        $eat = @($cons | Where-Object { ($_ -split '#')[0] -eq $tid }).Count
+        if ($eat -gt 0 -and $have -gt 0) { H-BagSet $st.koujues $tid ([Math]::Max(1, $have - $eat)) }
         H-Save $st
-        $c = H-CfgRow 'koujue' $kid
+        $c = H-CfgRow 'koujue' $tid
         $ben = '{}'
         if ($c -and $c.attr -and $c.levels) {
           $lvls = @($c.levels)
           $idx = [Math]::Min($lv - 1, $lvls.Count - 1)
           if ($idx -ge 0) { $ben = '{"' + $c.attr + '":' + [double]$lvls[$idx].minValue + '}' }
         }
-        $resp = '{"success":true,"koujue":{"id":"' + $kid + '","tid":"' + $kid + '","level":' + $lv + ',"benefit":' + $ben + '},"hero":' + (H-HeroAny $st ([string]$st.hero)) + ',"chief":' + (H-Chief $st) + $tail
-        H-Log "koujue upgrade kid=$kid -> level $lv"
+        $resp = '{"success":true,"koujue":{"id":"' + $kid + '","tid":"' + $tid + '","level":' + $lv + ',"benefit":' + $ben + '},"hero":' + (H-HeroAny $st ([string]$st.hero)) + ',"chief":' + (H-Chief $st) + $tail
+        H-Log "koujue upgrade kid=$kid (tid=$tid) -> level $lv, ate $eat"
       }
       if ($type -eq 200 -and $json -match '"kid"') {
         # rpcCastKoujue {kid}: re-roll a koujue into a new one
