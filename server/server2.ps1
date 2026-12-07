@@ -1,8 +1,10 @@
 param(
   [int]$Port = 8081,
-  [string]$Log = "C:\Users\leebj\Documents\Claude\wuxia-q\notes\server.log",
-  [string]$VariantFile = "C:\Users\leebj\Documents\Claude\wuxia-q\notes\variant.txt"
+  [string]$Log = "",
+  [string]$VariantFile = ""
 )
+if (-not $Log) { $Log = Join-Path (Split-Path $PSScriptRoot -Parent) 'notes\server.log' }
+if (-not $VariantFile) { $VariantFile = Join-Path (Split-Path $PSScriptRoot -Parent) 'notes\variant.txt' }
 
 $ErrorActionPreference = 'Continue'
 $KEY = [System.Text.Encoding]::ASCII.GetBytes('d30c2c41b808ab97')
@@ -148,6 +150,11 @@ $script:handler = {
             for ($mi = $matV; $mi -lt $matPacks.Count; $mi++) {
               foreach ($mk in $matPacks[$mi].Keys) { H-BagSet $o.items $mk ((H-BagGet $o.items $mk) + [int]$matPacks[$mi][$mk]) }
               if ($mi -eq 1) { foreach ($sk in @('SS001', 'SS002', 'SS001', 'SS002')) { [void](H-StoneNew $o $sk) } }
+              if ($mi -eq 2) {
+                $o.coins = [int64]$o.coins + 100000000
+                $gc = H-CfgRow 'gems' 'gems'
+                if ($gc) { foreach ($gp in $gc.PSObject.Properties) { if ([int]$gp.Value.level -eq 7) { H-BagSet $o.gems $gp.Name ((H-BagGet $o.gems $gp.Name) + 3) } elseif ([int]$gp.Value.level -eq 6) { H-BagSet $o.gems $gp.Name ((H-BagGet $o.gems $gp.Name) + 4) } } }
+              }
             }
             $o | Add-Member -NotePropertyName mat -NotePropertyValue $matPacks.Count -Force
             if (-not ($o.PSObject.Properties.Name -contains 'renMoney')) { $o | Add-Member -NotePropertyName renMoney -NotePropertyValue 10000000 }
@@ -204,7 +211,15 @@ $script:handler = {
   }
   function H-CfgRow($name, $key) {
     $r = H-CfgRaw $name $key
-    if ($r) { try { return ($r | ConvertFrom-Json) } catch { return $null } }
+    if ($r) {
+      try { return ($r | ConvertFrom-Json) } catch {
+        # PS 5.1 ConvertFrom-Json rejects empty-string property names; a few cfg rows ship a "" placeholder.
+        $s = $r -replace '""\s*:\s*\{[^{}]*\}', ''
+        $s = $s -replace '""\s*:\s*(null|true|false|-?[0-9]+(\.[0-9]+)?|"[^"]*")', ''
+        $s = $s -replace ',\s*,', ',' -replace '\{\s*,', '{' -replace ',\s*\}', '}'
+        try { return ($s | ConvertFrom-Json) } catch { return $null }
+      }
+    }
     return $null
   }
   function H-J($o) {
@@ -231,7 +246,9 @@ $script:handler = {
     @{ ID004 = 99; ID081 = 99; ID100 = 999; ID265 = 9999; ID556 = 999; ID557 = 999; ID558 = 999; ID086 = 99; ID087 = 99; ID088 = 99; ID089 = 99; ID090 = 99; ID091 = 99; ID092 = 99; ID093 = 99; ID094 = 99; ID095 = 99; ID096 = 99; ID097 = 99 },
     # soul stone re-roll items (attributes 1-4 / 5-8 / all values) and the activation item; this pack also
     # adds four soul stones (see H-Load)
-    @{ ID1315 = 999; ID1316 = 999; ID1317 = 999; ID1319 = 999 }
+    @{ ID1315 = 999; ID1316 = 999; ID1317 = 999; ID1319 = 999 },
+    # equip forge and skill tp / wash materials; this pack also adds coins and gems (see H-Load)
+    @{ ID069 = 999; ID522 = 999; ID003 = 999; ID181 = 99; ID197 = 99; ID215 = 999; ID216 = 999; ID217 = 999; ID218 = 999; ID235 = 99; ID775 = 99; ID068 = 99; ID078 = 99; ID773 = 99; ID774 = 99; ID038 = 99; ID793 = 99; ID794 = 99; ID795 = 99; ID951 = 999; ID952 = 999; ID953 = 999; ID954 = 999; ID955 = 999; ID956 = 999; ID957 = 999; ID958 = 999; ID971 = 99; ID972 = 99; ID973 = 99; ID979 = 99; ID980 = 99 }
   )
   # soul stones (hero "hunshi" button): two kinds, SS001 attack / SS002 defence, 8 rolled attributes each.
   # Save field "ss": [{id, tid, hid, at:[{t: cfg attr tid, v: value}]}]. Only the plain attributes are
@@ -461,6 +478,16 @@ $script:handler = {
         foreach ($a in @($s.at)) { $r = H-StoneRow $sub $a.t; if ($r) { H-AddAttr $flat $ratio $r.attrName $a.v ([string]$r.attrType -ne 'value') } }
       }
     }
+    # skill "jinjie": the tp benefit and the free attribute of the innate skill and of the worn skills
+    $skl = @()
+    $itid = H-InnateTid $tid
+    if ($itid) { $skl += [pscustomobject]@{ tid = $itid; tp = (H-BagObj $st 'ttp' $tid); fa = (H-BagObj $st 'tfa' $tid) } }
+    foreach ($s in @($st.skills)) { if ($s -and (H-Has $s 'hid') -and [string]$s.hid -eq [string]$tid) { $skl += $s } }
+    foreach ($s in $skl) {
+      $stp = 0; if (H-Has $s 'tp') { $stp = [int]$s.tp }
+      if ($stp -gt 0) { $tb = H-SkillTpBen $s.tid $stp; if ($tb.type -and $tb.sum) { H-AddAttr $flat $ratio $tb.type $tb.sum $false } }
+      if ((H-Has $s 'fa') -and $s.fa.type) { H-AddAttr $flat $ratio $s.fa.type $s.fa.num $false }
+    }
     return @{ flat = $flat; ratio = $ratio; val = $val; jlJ = ('[' + ($jp -join ',') + ']'); bgJ = $bgJ; rdJ = $rdJ; awJ = $awJ; fmJ = $fmJ; oidJ = ('[' + ($oids -join ',') + ']') }
   }
   # hero object; stats come from the decoded cfg (decomp\cfg\heroes.txt): base + growth * (level - 1).
@@ -521,16 +548,15 @@ $script:handler = {
     $skillJ = '{}'
     # the four "wuxue zongshi" heroes: final art does not match the placeholder cfg, so their innate
     # skills follow the art (HA051 Huang Chang, HA053 Qingqing, HA056 Sanbao eunuch)
-    $skillFix = @{ 'HA051' = 'SA007'; 'HA053' = 'SC700'; 'HA056' = 'SA013' }
-    $skTid = ''
-    if ($c -and $c.skillId) { $skTid = [string]$c.skillId }
-    if ($skillFix.ContainsKey([string]$tid)) { $skTid = $skillFix[[string]$tid] }
+    $skTid = H-InnateTid $tid
     if ($skTid) {
       # the innate skill is a full skill object (benefit/growth/weight/power/value): the skill detail popup
       # calls setPower on it. Its level lives in the save's tlv bag (hero tid -> level).
       $tl = 1
       if ($script:tlv -and ($script:tlv.PSObject.Properties.Name -contains [string]$tid)) { $tl = [int]$script:tlv.([string]$tid) }
-      $skillJ = (H-SkillJ ([pscustomobject]@{ id = ('SK' + $tid); tid = $skTid; level = $tl })).Replace('"hid":""', ('"hid":"' + $tid + '"'))
+      $itp = 0; $ifa = $null
+      if ($script:cur) { $v = H-BagObj $script:cur 'ttp' $tid; if ($v) { $itp = [int]$v }; $ifa = H-BagObj $script:cur 'tfa' $tid }
+      $skillJ = (H-SkillJ ([pscustomobject]@{ id = ('SK' + $tid); tid = $skTid; level = $tl; tp = $itp; fa = $ifa })).Replace('"hid":""', ('"hid":"' + $tid + '"'))
     }
     # training-ground gains (shown by the client on top of the base stats) and the "neixiu" (ren/du) block
     $xs = $null
@@ -555,20 +581,39 @@ $script:handler = {
     return '[' + ($p -join ',') + ']'
   }
   # sum of the worn equips' main attribute, added on top of the hero's own stats
+  # sum of what the worn equips give: main attribute, extra attributes, gems, zhulian
   function H-EquipBonus($st, $tid) {
     $b = @{}
-    foreach ($e in @($st.equips)) {
-      if ($e -and $e.hid -and ([string]$e.hid -eq [string]$tid) -and $e.mt -and $e.attr) {
+    $main5 = @('hp', 'ap', 'mp', 'dex', 'dp')
+    $worn = @($st.equips | Where-Object { $_ -and $_.hid -and ([string]$_.hid -eq [string]$tid) })
+    $wornT = @($worn | ForEach-Object { [string]$_.tid })
+    foreach ($e in $worn) {
+      if ($e.mt -and $e.attr) {
         $k = [string]$e.mt
-        if ($k -eq 'hp' -or $k -eq 'ap' -or $k -eq 'mp' -or $k -eq 'dex' -or $k -eq 'dp') { $b[$k] = ([int]$b[$k] + (H-EquipMain $e)) }
+        if ($main5 -contains $k) { $b[$k] = ([double]$b[$k] + (H-EquipMain $e)) }
         # the equip's extra attributes (cfg benefit): ratios on the five main stats, flat numbers on the rest
-        if ($e.ben) {
-          try {
-            foreach ($bp in ([string]$e.ben | ConvertFrom-Json).PSObject.Properties) {
-              if (@('hp', 'ap', 'mp', 'dex', 'dp') -contains $bp.Name) { $b['r_' + $bp.Name] = [double]$b['r_' + $bp.Name] + [double]$bp.Value }
-              else { $b[$bp.Name] = [double]$b[$bp.Name] + [double]$bp.Value }
-            }
-          } catch {}
+        $bh = H-EquipBen $e
+        foreach ($a in @($bh.Keys)) { if ($main5 -contains $a) { $b['r_' + $a] = [double]$b['r_' + $a] + [double]$bh[$a] } else { $b[$a] = [double]$b[$a] + [double]$bh[$a] } }
+      }
+      # mounted gems: flat numbers
+      if (H-Has $e 'gm') {
+        foreach ($g in @($e.gm)) {
+          if (-not $g -or -not $g.t) { continue }
+          $gb = H-GemBonus $g.t
+          foreach ($a in @($gb.Keys)) { $b[$a] = [double]$b[$a] + [double]$gb[$a] }
+        }
+      }
+      # zhulian seats: the connect ratio always counts, the active number only while the linked equip is worn too
+      if (H-Has $e 'sw') {
+        $props = H-Big 'zhulian' 'props'
+        foreach ($s in @($e.sw)) {
+          if (-not $s -or -not $s.zid -or -not $props) { continue }
+          $pc = $props.([string]$s.zid); if (-not $pc) { continue }
+          $b['r_' + $pc.connectType] = [double]$b['r_' + $pc.connectType] + [double]$s.cb
+          if ($wornT -contains [string]$s.eid) {
+            $m = 1.0; if ((H-EquipLv $e) -ge 90) { $m = (H-EquipLv $e) / 90.0 }
+            $b[[string]$pc.activeType] = [double]$b[[string]$pc.activeType] + [double]$s.ab * $m
+          }
         }
       }
     }
@@ -630,15 +675,19 @@ $script:handler = {
   # deployed slots: 7 entries, owned tid or null; slot 1 defaults to the main hero
   function H-Slots($st) {
     $owned = @($st.hero) + @($st.xheroes)
-    $out = @()
     $src = @($st.slots)
+    $list = New-Object System.Collections.ArrayList
+    $seen = @{}
     for ($i = 0; $i -lt 7; $i++) {
       $v = $null
-      if ($i -lt $src.Count -and $src[$i] -and ($owned -contains [string]$src[$i]) -and ($out -notcontains [string]$src[$i])) { $v = [string]$src[$i] }
-      $out += , $v
+      if ($i -lt $src.Count -and $src[$i]) {
+        $t = ([string]$src[$i]).Trim()
+        if ($t -ne '' -and ($owned -contains $t) -and -not $seen.ContainsKey($t)) { $v = $t; $seen[$t] = 1 }
+      }
+      [void]$list.Add($v)
     }
-    if (-not ($out | Where-Object { $_ }) -and $st.hero) { $out[0] = [string]$st.hero }
-    return , $out
+    if (-not ($list | Where-Object { $_ }) -and $st.hero) { $list[0] = [string]$st.hero }
+    return , $list.ToArray()
   }
   function H-SlotsJ($slots) {
     $p = @()
@@ -653,7 +702,7 @@ $script:handler = {
     $rm = 0; $dm = 0
     if ($st.PSObject.Properties.Name -contains 'renMoney') { $rm = [int64]$st.renMoney }
     if ($st.PSObject.Properties.Name -contains 'duMoney') { $dm = [int64]$st.duMoney }
-    return '{"id":"10001","name":"\u65e0\u540d\u4fa0\u5ba2","level":' + $st.level + ',"exp":' + $st.exp + ',"coins":' + $st.coins + ',"gold":' + $st.credits + ',"credits":' + $st.credits + ',"vipLevel":' + $vip + ',"quanyizhi":0,"quanyizhi_total":0,"quanyizhi_can_use":0,"quanyizhi_consume":0,"lastChangeTime":0,"ren_money":' + $rm + ',"du_money":' + $dm + ',"zone":1,"tili":100,"yuanqi":100,"qiyuLvups":[],"qiyuLvupsMax":0,"collectedQiyuLvups":[],"chickenEatStatus":{}}'
+    return '{"id":"10001","name":"\u65e0\u540d\u4fa0\u5ba2","level":' + $st.level + ',"exp":' + $st.exp + ',"coins":' + $st.coins + ',"gold":' + $st.credits + ',"credits":' + $st.credits + ',"vipLevel":' + $vip + ',"quanyizhi":0,"quanyizhi_total":0,"quanyizhi_can_use":0,"quanyizhi_consume":0,"lastChangeTime":0,"ren_money":' + $rm + ',"du_money":' + $dm + ',"zone":1,"tili":100,"yuanqi":100,"qiyuLvups":[],"qiyuLvupsMax":0,"collectedQiyuLvups":[],"chickenEatStatus":{"1":"AlreadyEaten","2":"AlreadyEaten"},"lastEatChickenTime":0}'
   }
   function H-Hero($st) {
     return (H-HeroJ $st.hero 1 $st.heroLevel $st.heroExp (H-Eids $st $st.hero) (H-EquipBonus $st $st.hero))
@@ -662,25 +711,108 @@ $script:handler = {
     if ($e.PSObject.Properties.Name -contains 'lv' -and [int]$e.lv -gt 1) { return [int]$e.lv }
     return 1
   }
+  function H-Prop($o, $name, $val) { $o | Add-Member -NotePropertyName $name -NotePropertyValue $val -Force }
+  function H-Has($o, $name) { return ($o -and ($o.PSObject.Properties.Name -contains $name) -and ($null -ne $o.$name)) }
+  function H-Num($v) { return ([double]$v).ToString([Globalization.CultureInfo]::InvariantCulture) }
+  # big single-row cfg maps (gems / doublegems / zhulian props ...), parsed once
+  $bigCfg = @{}
+  function H-Big($name, $key) {
+    $k = $name + '/' + $key
+    if (-not $bigCfg.ContainsKey($k)) { $bigCfg[$k] = H-CfgRow $name $key }
+    return $bigCfg[$k]
+  }
+  function H-EquipFind($st, $id) { foreach ($e in @($st.equips)) { if ($e -and [string]$e.id -eq [string]$id) { return $e } } return $null }
+  # equip "jinjie" (tp) level: save field tp. Every level adds the cfg tpConfig upLimit to the growth and
+  # scales the extra attributes by 1 + sum of addValue<rank>.
+  function H-EquipTp($e) { if (H-Has $e 'tp') { return [int]$e.tp } return 0 }
+  function H-EquipTpSum($e, $field) {
+    $n = H-EquipTp $e; if ($n -le 0) { return 0.0 }
+    $c = H-CfgRow 'equips' $e.tid; $s = 0.0
+    if ($c -and $c.tpConfig) { $tc = @($c.tpConfig); for ($i = 0; $i -lt $n -and $i -lt $tc.Count; $i++) { if ($null -ne $tc[$i].$field) { $s += [double]$tc[$i].$field } } }
+    return $s
+  }
+  function H-EquipGrow($e) { return [Math]::Round([double]$e.grow + (H-EquipTpSum $e 'upLimit'), 2) }
   function H-EquipMain($e) {
-    return [int][Math]::Round([double]$e.attr + [double]$e.grow * ((H-EquipLv $e) - 1))
+    return [int][Math]::Round([double]$e.attr + (H-EquipGrow $e) * ((H-EquipLv $e) - 1))
+  }
+  function H-EquipVal($e) {
+    $val = [int]$e.value; $lv = H-EquipLv $e
+    if ($lv -gt 1 -and $e.mt) { $ec = H-CfgRow 'equips' $e.tid; if ($ec -and $ec.valueAdded) { $val = $val + [int]$ec.valueAdded * ($lv - 1) } }
+    return $val
+  }
+  # the equip's extra attributes (cfg benefit) after tp, as an ordered name -> number table
+  function H-EquipBen($e) {
+    $out = [ordered]@{}
+    if (-not $e.ben) { return $out }
+    $src = $null; try { $src = [string]$e.ben | ConvertFrom-Json } catch {}
+    if (-not $src) { return $out }
+    $names = @($src.PSObject.Properties | ForEach-Object { $_.Name })
+    $rank = @(); foreach ($a in @('hp', 'ap', 'mp', 'dex', 'dp', 'hr', 'dr', 'chr', 'crr', 'cm')) { if ($names -contains $a) { $rank += $a } }
+    foreach ($a in $names) { if ($rank -notcontains $a) { $rank += $a } }
+    $tp = H-EquipTp $e
+    foreach ($a in $names) {
+      $v = [double]$src.$a
+      if ($tp -gt 0) { $v = $v * (1 + (H-EquipTpSum $e ('addValue' + ([array]::IndexOf($rank, $a) + 1)))) }
+      if (@('hp', 'ap', 'mp', 'dex', 'dp') -contains $a) { $v = [Math]::Round($v, 2) } else { $v = [Math]::Round($v) }
+      $out[$a] = $v
+    }
+    return $out
+  }
+  # zhulian seats (save field sw: 3 x {lock, eid: linked equip TID, zid: cfg prop, cb: connect ratio, ab: active
+  # number}) and gem slots (save field gm: 3 x {u: unlocked, t: gem tid or ''})
+  function H-EquipSw($e) {
+    $sw = @(); if (H-Has $e 'sw') { $sw = @($e.sw) }
+    $out = @()
+    for ($i = 0; $i -lt 3; $i++) {
+      if ($i -lt $sw.Count -and $sw[$i]) { $out += $sw[$i] }
+      else { $out += [pscustomobject]@{ lock = ($i -gt 0); eid = ''; zid = ''; cb = 0; ab = 0 } }
+    }
+    return , $out
+  }
+  function H-EquipGm($e) {
+    $gm = @(); if (H-Has $e 'gm') { $gm = @($e.gm) }
+    $out = @()
+    for ($i = 0; $i -lt 3; $i++) {
+      if ($i -lt $gm.Count -and $gm[$i]) { $out += $gm[$i] } else { $out += [pscustomobject]@{ u = ($i -eq 0); t = '' } }
+    }
+    return , $out
+  }
+  function H-EquipExtraJ($e) {
+    $sp = @()
+    foreach ($s in (H-EquipSw $e)) { $sp += '{"lock":' + $(if ($s.lock) { 'true' } else { 'false' }) + ',"eid":"' + $s.eid + '","zid":"' + $s.zid + '","connectBenefit":' + (H-Num $s.cb) + ',"activeBenefit":' + (H-Num $s.ab) + '}' }
+    $gp = @()
+    foreach ($g in (H-EquipGm $e)) { $gp += '{"unlocked":' + $(if ($g.u) { 'true' } else { 'false' }) + $(if ($g.t) { ',"tid":"' + $g.t + '"' } else { '' }) + '}' }
+    return '"suitWith":[' + ($sp -join ',') + '],"gems":[' + ($gp -join ',') + ']'
+  }
+  # what one mounted gem gives: name -> number (double gems: main gem in full + 70% of the second one)
+  function H-GemBonus($tid) {
+    $h = @{}; $t = [string]$tid
+    if ($t -like 'gms*') {
+      $dg = H-Big 'doublegems' 'doublegems'; $r = $null; if ($dg) { $r = $dg.$t }
+      if ($r) {
+        $a = H-GemBonus $r.mainGem; foreach ($k in @($a.Keys)) { $h[$k] = [double]$h[$k] + [double]$a[$k] }
+        if ($r.secondGem) { $s = H-GemBonus $r.secondGem; foreach ($k in @($s.Keys)) { $h[$k] = [double]$h[$k] + [Math]::Floor([double]$s[$k] * 0.7) } }
+      }
+    } else {
+      $gc = H-Big 'gems' 'gems'; $r = $null; if ($gc) { $r = $gc.$t }
+      if ($r -and $r.bonusType) { $h[[string]$r.bonusType] = [double]$r.bonus }
+    }
+    return $h
   }
   function H-Equip($e) {
     $hid = ''; if ($e.hid) { $hid = [string]$e.hid }
+    $ex = H-EquipExtraJ $e
+    $tp = H-EquipTp $e
     if ($e.mt) {
-      # real equip (cfg numbers): one main attribute, the cfg benefit list
-      $ben = '{}'; if ($e.ben) { $ben = [string]$e.ben }
+      # real equip (cfg numbers): one main attribute (base + growth x (level - 1)), the cfg benefit list
+      $bh = H-EquipBen $e; $bp = @(); foreach ($k in @($bh.Keys)) { $bp += '"' + $k + '":' + (H-Num $bh[$k]) }
       $b = '{"' + $e.mt + '":' + $e.attr + '}'
-      # strengthening: main attribute = base + growth x (level - 1), value grows by the cfg valueAdded
-      $lv = H-EquipLv $e
       $mb = '{"' + $e.mt + '":' + (H-EquipMain $e) + '}'
-      $val = [int]$e.value
-      if ($lv -gt 1) { $ec = H-CfgRow 'equips' $e.tid; if ($ec -and $ec.valueAdded) { $val = $val + [int]$ec.valueAdded * ($lv - 1) } }
-      return '{"id":"' + $e.id + '","tid":"' + $e.tid + '","level":' + $lv + ',"value":' + $val + ',"tpLevel":0,"hid":"' + $hid + '","base":' + $b + ',"growth":{"' + $e.mt + '":' + $e.grow + '},"mainBenefit":' + $mb + ',"benefit":' + $ben + ',"suitWith":[{"lock":false,"eid":"","zid":"","connectBenefit":0,"activeBenefit":0},{"lock":true,"eid":"","zid":"","connectBenefit":0,"activeBenefit":0},{"lock":true,"eid":"","zid":"","connectBenefit":0,"activeBenefit":0}],"gems":[{"unlocked":true},{"unlocked":false},{"unlocked":false}]}'
+      return '{"id":"' + $e.id + '","tid":"' + $e.tid + '","level":' + (H-EquipLv $e) + ',"value":' + (H-EquipVal $e) + ',"tpLevel":' + $tp + ',"hid":"' + $hid + '","base":' + $b + ',"growth":{"' + $e.mt + '":' + (H-Num (H-EquipGrow $e)) + '},"mainBenefit":' + $mb + ',"benefit":{' + ($bp -join ',') + '},' + $ex + '}'
     }
     $a = '{"hp":' + $e.attr + ',"ap":' + $e.attr + ',"mp":' + $e.attr + ',"dex":' + $e.attr + ',"dp":' + $e.attr + ',"hr":' + $e.attr + ',"dr":' + $e.attr + ',"chr":' + $e.attr + ',"crr":' + $e.attr + ',"cm":' + $e.attr + '}'
     $g = '{"hp":1,"ap":1,"mp":1,"dex":1,"dp":1,"hr":1,"dr":1,"chr":1,"crr":1,"cm":1}'
-    return '{"id":"' + $e.id + '","tid":"' + $e.tid + '","level":1,"value":' + $e.value + ',"tpLevel":0,"hid":"' + $hid + '","base":' + $a + ',"growth":' + $g + ',"mainBenefit":' + $a + ',"benefit":{},"suitWith":[{"lock":false,"eid":"","zid":"","connectBenefit":0,"activeBenefit":0},{"lock":true,"eid":"","zid":"","connectBenefit":0,"activeBenefit":0},{"lock":true,"eid":"","zid":"","connectBenefit":0,"activeBenefit":0}],"gems":[{"unlocked":true},{"unlocked":false},{"unlocked":false}]}'
+    return '{"id":"' + $e.id + '","tid":"' + $e.tid + '","level":1,"value":' + $e.value + ',"tpLevel":' + $tp + ',"hid":"' + $hid + '","base":' + $a + ',"growth":' + $g + ',"mainBenefit":' + $a + ',"benefit":{},' + $ex + '}'
   }
   # new equip with the cfg's own numbers (same layout as the client's EquipUtils.getTempModel):
   # main attribute rolled between initMin..initMax, growth between upgradeMin..upgradeMax
@@ -700,6 +832,39 @@ $script:handler = {
     return $eq
   }
   # skill / formation / koujue objects follow the client's own temp models (cfg numbers at level 1)
+  # a hero's innate skill tid: cfg skillId, except the four "wuxue zongshi" heroes whose final art does not
+  # match the placeholder cfg (HA051 Huang Chang, HA053 Qingqing, HA056 Sanbao eunuch)
+  function H-InnateTid($tid) {
+    $fix = @{ 'HA051' = 'SA007'; 'HA053' = 'SC700'; 'HA056' = 'SA013' }
+    if ($fix.ContainsKey([string]$tid)) { return $fix[[string]$tid] }
+    $c = $null; if ($heroCfg) { $c = $heroCfg[[string]$tid] }
+    if ($c -and $c.skillId) { return [string]$c.skillId }
+    return ''
+  }
+  # skill "jinjie" (tp): cfg skillAddValue gives the attribute and what every level adds to it
+  function H-SkillTpBen($stid, $tp) {
+    $out = @{ type = ''; sum = 0.0 }
+    $av = H-CfgRow 'skillAddValue' $stid
+    if (-not $av -or -not $av.type) { return $out }
+    $out.type = [string]$av.type
+    $list = @($av.addValue)
+    for ($i = 0; $i -lt [int]$tp -and $i -lt $list.Count; $i++) { $out.sum += [double]$list[$i] }
+    return $out
+  }
+  # the free attribute a skill gets at tp 10: cfg skillFreeAttr by grade (tp / 10, 1..5); upper half of the range
+  function H-FreeGrade($tp) { return [Math]::Max(1, [Math]::Min(5, [int][Math]::Floor([int]$tp / 10))) }
+  function H-FreeAttr($grade, $keep) {
+    $row = H-CfgRow 'skillFreeAttr' ([string]$grade); if (-not $row) { return $null }
+    $ty = [string]$keep
+    if (-not $ty -or -not $row.$ty) {
+      $open = @($row.PSObject.Properties | Where-Object { $_.Value -and $_.Value.open } | ForEach-Object { $_.Name })
+      if ($open.Count -eq 0) { return $null }
+      $ty = [string]$open[$rng.Next($open.Count)]
+    }
+    $r = $row.$ty
+    $n = [int][Math]::Round(([double]$r.minNum + [double]$r.maxNum) / 2 + ([double]$r.maxNum - [double]$r.minNum) / 2 * $rng.NextDouble())
+    return [pscustomobject]@{ type = $ty; num = $n }
+  }
   function H-SkillJ($s) {
     $c = H-CfgRow 'skills' $s.tid
     $lv = 1; if ($s.level) { $lv = [int]$s.level }
@@ -718,7 +883,12 @@ $script:handler = {
       if ($c.growth) { if ($null -ne $c.growth.power) { $gp = [double]$c.growth.power }; if ($null -ne $c.growth.value) { $gv = [double]$c.growth.value } }
       $extra = ',"benefit":{' + ($bp -join ',') + '},"growth":' + (H-J $c.growth) + ',"weight":' + [double]$c.weight + ',"power":' + [Math]::Round([double]$c.power + $gp * $n, 2) + ',"value":' + [int]([double]$c.value + $gv * $n)
     }
-    return '{"id":"' + $s.id + '","tid":"' + $s.tid + '","level":' + $lv + ',"tpLevel":0,"exp":0,"bonusLevel":0,"juejiAddLevel":0,"juejiCompleted":false,"hid":"' + $(if ($s.PSObject.Properties.Name -contains 'hid' -and $s.hid) { [string]$s.hid } else { '' }) + '"' + $extra + '}'
+    # tp: level, what it adds so far (the "jinjie" view reads tpBenefit[type]) and, from tp 10 on, the free attribute
+    $tp = 0; if (H-Has $s 'tp') { $tp = [int]$s.tp }
+    $tb = H-SkillTpBen $s.tid $tp
+    $tbJ = '{}'; if ($tb.type) { $tbJ = '{"' + $tb.type + '":' + (H-Num $tb.sum) + '}' }
+    $faJ = ''; if ((H-Has $s 'fa') -and $s.fa.type -and $tp -ge 10) { $faJ = ',"freeAttr":{"type":"' + $s.fa.type + '","num":' + [int]$s.fa.num + '}' }
+    return '{"id":"' + $s.id + '","tid":"' + $s.tid + '","level":' + $lv + ',"tpLevel":' + $tp + ',"tpBenefit":' + $tbJ + $faJ + ',"exp":0,"bonusLevel":0,"juejiAddLevel":0,"juejiCompleted":false,"hid":"' + $(if ($s.PSObject.Properties.Name -contains 'hid' -and $s.hid) { [string]$s.hid } else { '' }) + '"' + $extra + '}'
   }
   function H-FormJ($f) {
     $c = H-CfgRow 'formations' $f.tid
@@ -741,6 +911,332 @@ $script:handler = {
     $ben = '{}'
     if ($c -and $c.attr -and $c.levels) { $ben = '{"' + $c.attr + '":' + [double](@($c.levels)[0].minValue) + '}' }
     return '{"id":"' + $tid + '","tid":"' + $tid + '","level":1,"benefit":' + $ben + '}'
+  }
+  # ---- reusable battle machinery (PvE campaign, arena, rob, rival fights) ----
+  # side-1 units from the deployed slots (the hero object already carries the training-ground bonus)
+  function H-DeployUnits($st) {
+    $out = @()
+    $slots = H-Slots $st
+    for ($bi = 0; $bi -lt 7; $bi++) {
+      $t = $null; if ($bi -lt $slots.Count) { $t = $slots[$bi] }
+      if (-not $t) { continue }
+      $hj = H-HeroAny $st ([string]$t)
+      $o = $null; try { $o = $hj | ConvertFrom-Json } catch {}
+      if (-not $o) { continue }
+      $sk = ''; if ($o.skill -and $o.skill.tid) { $sk = [string]$o.skill.tid }
+      if ($o.xiulian_status) { foreach ($xa in @('hp', 'dex', 'ap', 'dp')) { $o.$xa = [int]$o.$xa + [int]$o.xiulian_status.$xa } }
+      $out += [pscustomobject]@{ side = 1; slot = ($bi + 1); hp = [int]$o.hp; dex = [int]$o.dex; ap = [int]$o.ap; dp = [int]$o.dp; sk = $sk; j = ('"' + [string]$t + '"') }
+    }
+    return , $out
+  }
+  # side-2 units from a list of hero tids at a given level (arena / rob / rival opponents)
+  function H-PvpUnits($tids, $level) {
+    $out = @(); $i = 0
+    foreach ($t in @($tids)) {
+      if (-not $t) { continue }
+      $hj = H-HeroJ ([string]$t) ($i + 2) ([int]$level) 0 '[]' @{}
+      $o = $null; try { $o = $hj | ConvertFrom-Json } catch {}
+      if (-not $o) { continue }
+      $sk = ''; if ($o.skill -and $o.skill.tid) { $sk = [string]$o.skill.tid }
+      $out += [pscustomobject]@{ side = 2; slot = ($i + 1); hp = [int]$o.hp; dex = [int]$o.dex; ap = [int]$o.ap; dp = [int]$o.dp; sk = $sk; j = ('"' + [string]$t + '"') }
+      $i++
+    }
+    return , $out
+  }
+  # battle animation data: units act in dex order each round, 35% skill, 20% crit; the player always wins
+  function H-SimBattle($bt) {
+    $hpNow = @{}
+    foreach ($u in $bt) { $hpNow["$($u.side):$($u.slot)"] = $u.hp }
+    $roundsJ = @()
+    for ($r = 1; $r -le 12; $r++) {
+      $alive1 = @($bt | Where-Object { $_.side -eq 1 -and $hpNow["$($_.side):$($_.slot)"] -gt 0 })
+      $alive2 = @($bt | Where-Object { $_.side -eq 2 -and $hpNow["$($_.side):$($_.slot)"] -gt 0 })
+      if ($alive1.Count -eq 0 -or $alive2.Count -eq 0) { break }
+      $order = @($bt | Where-Object { $hpNow["$($_.side):$($_.slot)"] -gt 0 } | Sort-Object -Property dex -Descending)
+      $acts = @()
+      foreach ($a in $order) {
+        $ahp = $hpNow["$($a.side):$($a.slot)"]
+        if ($ahp -le 0) { continue }
+        $targets = @($bt | Where-Object { $_.side -ne $a.side -and $hpNow["$($_.side):$($_.slot)"] -gt 0 })
+        if ($targets.Count -eq 0) { break }
+        $tg = $targets[$rng.Next($targets.Count)]
+        $kind = 'normal'
+        if ($a.sk -and $rng.Next(100) -lt 35) { $kind = $a.sk }
+        $thp = $hpNow["$($tg.side):$($tg.slot)"]
+        $crit = '0'
+        if ($rng.Next(100) -lt 20) { $crit = '1' }
+        $dmg = [Math]::Max($a.ap * 0.15, $a.ap * (0.9 + 0.2 * $rng.NextDouble()) - $tg.dp * 0.5)
+        if ($kind -ne 'normal') { $dmg = $dmg * 1.6 }
+        if ($crit -eq '1') { $dmg = $dmg * 1.5 }
+        $dmg = [Math]::Max(1, [int]$dmg)
+        if ($a.side -eq 1) {
+          if ($r -ge 4 -and $dmg -lt $thp) { $dmg = $thp }
+          if ($dmg -ge $thp) { $dmg = $thp + [Math]::Max(1, [int]($tg.hp * 0.1 * $rng.NextDouble())) }
+        } else {
+          if ($dmg -ge $thp) { $dmg = [Math]::Max(0, $thp - 1) }
+        }
+        $after = $thp - $dmg
+        $hpNow["$($tg.side):$($tg.slot)"] = $after
+        $kindJ = '"normal"'
+        if ($kind -ne 'normal') { $kindJ = '"' + $kind + '"' }
+        $hdcr = '"1' + $crit + '0000000000000"'
+        $acts += '[' + $a.side + ',' + $kindJ + ',' + $a.slot + ',[[' + $tg.slot + ',' + $dmg + ',' + $after + ',' + $tg.hp + ',' + $hdcr + ',' + $ahp + ',' + $a.hp + ']]]'
+      }
+      if ($acts.Count -gt 0) { $roundsJ += '[' + ($acts -join ',') + ']' }
+    }
+    return '[' + ($roundsJ -join ',') + ']'
+  }
+  # heroes / initLifeBar fragments of a combat reply, from the same unit list
+  function H-BattleHeroes($bt) {
+    $h1 = @(); for ($bi = 0; $bi -lt 7; $bi++) { $u = $bt | Where-Object { $_.side -eq 1 -and $_.slot -eq ($bi + 1) }; if ($u) { $h1 += $u.j } else { $h1 += 'null' } }
+    $h2 = @(); for ($bi = 0; $bi -lt 7; $bi++) { $u = $bt | Where-Object { $_.side -eq 2 -and $_.slot -eq ($bi + 1) }; if ($u) { $h2 += $u.j } else { $h2 += 'null' } }
+    $b1 = @(); foreach ($x in $h1) { if ($x -eq 'null') { $b1 += 'null' } else { $b1 += '1' } }
+    $b2 = @(); foreach ($x in $h2) { if ($x -eq 'null') { $b2 += 'null' } else { $b2 += '1' } }
+    return '"heroes":[[' + ($h1 -join ',') + '],[' + ($h2 -join ',') + ']],"initLifeBar":[[' + ($b1 -join ',') + '],[' + ($b2 -join ',') + ']]'
+  }
+  # rival names shown in arena / rob / grudge lists (JSON \u escapes keep this file pure ASCII)
+  $rivalNames = @("\u5251\u65e0\u5fc3", "\u4e1c\u65b9\u672a\u660e", "\u72ec\u5b64\u6c42\u8d25", "\u98ce\u6e05\u626c", "\u4ee4\u72d0\u51b2", "\u897f\u95e8\u5439\u96ea", "\u53f6\u5b64\u57ce", "\u71d5\u5341\u4e09", "\u8c22\u6653\u5cf0", "\u5085\u7ea2\u96ea", "\u674e\u5bfb\u6b22", "\u695a\u7559\u9999", "\u9646\u5c0f\u51e4", "\u82b1\u6ee1\u697c", "\u6c88\u6d6a", "\u738b\u601c\u82b1", "\u94c1\u4e2d\u68e0", "\u4e91\u94ee", "\u65b9\u632f\u7709", "\u8427\u79cb\u6c34")
+  # a fresh rival list: id / name / main hero / implied level, drawn from the hero cfg
+  function H-NewRival($st, $idx, $rank, $kind) {
+    $pool = @($HeroTids)
+    if ($pool.Count -eq 0) { $pool = @($HeroCfg.Keys) }
+    if ($pool.Count -eq 0) { $pool = @('HA002') }
+    $mt = [string]$pool[$rng.Next($pool.Count)]
+    $nm = $rivalNames[$rng.Next($rivalNames.Count)]
+    $lv = [int]$st.heroLevel
+    if ($rank -le 10) { $lv = [int][Math]::Min(400, $lv * 1.2) }
+    return [pscustomobject]@{ id = ('R' + $kind + ('{0:d3}' -f $idx)); name = $nm; mainHero = $mt; level = $lv; rank = $rank; arenaLevel = [Math]::Max(1, $rank) }
+  }
+  function H-RivalJ($r) {
+    # main_hero_awaked must be a BOOLEAN false: 0 is truthy in Lua and would send the client looking
+    # for the "awakened" hero asset (awake_hero cfg), which has no entry for an ordinary hero.
+    # The rival detail panel is FormationInfoView: its initSlots/initInfo read playerData.slots
+    # (TOP level, not formation.slots), playerData.formation.{tid,level}, and the win/lose tallies.
+    return '{"id":"' + $r.id + '","name":"' + $r.name + '","mainHero":"' + $r.mainHero + '","main_hero_awaked":false,"arenaLevel":' + [int]$r.arenaLevel + ',"rank":' + [int]$r.rank + ',"arenaRank":' + [int]$r.rank + ',"level":' + [int]$r.level + ',"score":' + [int]([Math]::Max(100, 3000 - 40 * [int]$r.rank)) + ',"win":300,"lose":0,"draw":0,"heimaNum":0,"totalValue":999999,"chief":{"id":"' + $r.id + '","name":"' + $r.name + '","zone":1,' + '"level":' + [int]$r.level + '},"slots":["' + $r.mainHero + '",null,null,null,null,null,null],"formation":{"tid":"FA000","level":1,"slots":["' + $r.mainHero + '",null,null,null,null,null,null]}}'
+  }
+  function H-RivalsEnsure($st) {
+    if (-not ($st.PSObject.Properties.Name -contains 'ar') -or -not $st.ar -or @($st.ar).Count -lt 9) {
+      $arr = @()
+      # we hold rank 1, so the rivals start at 2 (duplicate ranks look wrong on the rank board)
+      for ($i = 1; $i -le 10; $i++) { $arr += (H-NewRival $st $i ($i + 1) 'T') }
+      for ($i = 1; $i -le 9; $i++) { $arr += (H-NewRival $st $i (11 + $i) 'N') }
+      H-Prop $st 'ar' $arr
+    }
+    return , @($st.ar)
+  }
+  # arena block: rank / score kept on the save (rk / sw)
+  function H-ArenaJ2($st) {
+    $rk = 0; if (H-Has $st 'rk') { $rk = [int]$st.rk }
+    $sw = 0; if (H-Has $st 'shengwang') { $sw = [int]$st.shengwang }
+    $win = 0; $lose = 0; $tf = 0
+    if (H-Has $st 'awn') { $win = [int]$st.awn }
+    if (H-Has $st 'als') { $lose = [int]$st.als }
+    if (H-Has $st 'atf') { $tf = [int]$st.atf }
+    return '{"exp":0,"score":' + $sw + ',"level":1,"rank":' + $rk + ',"times":' + $tf + ',"timesLeft":0,"remainFights":5,"lastUpdateTime":0,"win":' + $win + ',"lose":' + $lose + ',"dailyRank":0,"highestLevel":1,"highestRank":' + $rk + ',"arenaLevel":1,"collectedBonusTids":[],"globalBonuses":[],"lastCollectDaiyRankTime":0,"lastCombatTime":0}'
+  }
+  # ---- raid ("fuben huodong") subsystem ----
+  # md.raid is a flat map that the client shallow-merges; RaidUtil reads curIndex / difficulty and the
+  # views read mine / theirs / assisted / fighting / benefit / doping / exchange / heroes / slots.
+  $raidLevels = $null
+  function H-RaidLevels {
+    if (-not $script:raidLevels) {
+      $r = H-CfgRow 'raid' 'levels'
+      if ($r) { $script:raidLevels = @($r.PSObject.Properties.Name) } else { $script:raidLevels = @('NF001') }
+    }
+    return , $script:raidLevels
+  }
+  function H-RaidJ($st) {
+    $diff = 0; if (H-Has $st 'rdiff') { $diff = [int]$st.rdiff }
+    $idx = 0; if (H-Has $st 'ridx') { $idx = [int]$st.ridx }
+    $nl = 3; if (H-Has $st 'rleft') { $nl = [int]$st.rleft }
+    $pop = 0; if (H-Has $st 'rpop') { $pop = [int]$st.rpop }
+    $hs = '[]'
+    if (H-Has $st 'rheroes') { $p = @(); foreach ($h in @($st.rheroes)) { if ($h) { $p += ('"' + [string]$h + '"') } else { $p += 'null' } }; $hs = '[' + ($p -join ',') + ']' }
+    $sl = '[]'
+    if ((H-Has $st 'rslots') -and @($st.rslots).Count -gt 0) {
+      $p = @(); foreach ($h in @($st.rslots)) { if ($h) { $p += ('"' + [string]$h + '"') } else { $p += 'null' } }; $sl = '[' + ($p -join ',') + ']'
+    } else { $sl = $hs }
+    $dop = '{}'
+    if (H-Has $st 'rdope') { if ([int]$st.rdope -gt 0) { $dop = '{"ID522":true}' } }
+    return '{"difficulty":' + $diff + ',"curIndex":' + $idx + ',"numLeft":' + $nl + ',"popularity":' + $pop + ',"yiqi":0,"moviePlayed":true,"heroes":' + $hs + ',"slots":' + $sl + ',"actualSlots":' + $sl + ',"fmids":[],"mine":{},"theirs":{},"assisted":{},"fighting":{},"benefit":{},"doping":' + $dop + ',"exchange":{}}'
+  }
+  function H-RaidLevelTid($st) {
+    $lv = H-RaidLevels
+    $i = 0; if (H-Has $st 'ridx') { $i = [int]$st.ridx }
+    if ($i -lt 0 -or $i -ge $lv.Count) { $i = 0 }
+    return [string]$lv[$i]
+  }
+  # the raid line-up: chosen raid heroes, else the deployed slots
+  function H-RaidUnits($st) {
+    $out = @()
+    $pool = @()
+    if ((H-Has $st 'rheroes') -and @($st.rheroes).Count -gt 0) { $pool = @($st.rheroes | Where-Object { $_ }) }
+    else { $pool = @(H-Slots $st | Where-Object { $_ }) }
+    $i = 0
+    foreach ($t in $pool) {
+      if ($i -ge 7) { break }
+      $hj = H-HeroAny $st ([string]$t)
+      $o = $null; try { $o = $hj | ConvertFrom-Json } catch {}
+      if ($o) {
+        $sk = ''; if ($o.skill -and $o.skill.tid) { $sk = [string]$o.skill.tid }
+        if ($o.xiulian_status) { foreach ($xa in @('hp','dex','ap','dp')) { $o.$xa = [int]$o.$xa + [int]$o.xiulian_status.$xa } }
+        $out += [pscustomobject]@{ side = 1; slot = ($i + 1); hp = [int]$o.hp; dex = [int]$o.dex; ap = [int]$o.ap; dp = [int]$o.dp; sk = $sk; j = ('"' + [string]$t + '"') }
+      }
+      $i++
+    }
+    return , $out
+  }
+  # enemy units of a raid level (enemies are V* tids in the enemies cfg)
+  function H-RaidEnemies($tid, $level) {
+    $out = @()
+    $c = H-CfgRow 'raid' 'levels'
+    $row = $null; if ($c) { $row = $c.($tid) }
+    if (-not $row -or -not $row.slots) { return , $out }
+    $i = 0
+    foreach ($et in @($row.slots)) {
+      if (-not $et) { $i++; continue }
+      $ec = H-CfgRow 'enemies' ([string]$et)
+      if ($ec) {
+        $esk = ''
+        if ($ec.skillInfos -and @($ec.skillInfos).Count -gt 0 -and @($ec.skillInfos)[0].tid) { $esk = [string]@($ec.skillInfos)[0].tid }
+        $out += [pscustomobject]@{ side = 2; slot = ($i + 1); hp = [int]$ec.hp; dex = [int]$ec.dex; ap = [int]$ec.ap; dp = [int]$ec.dp; sk = $esk; j = ('"' + [string]$et + '"') }
+      }
+      $i++
+    }
+    if ($out.Count -eq 0) { $out = H-PvpUnits @('HA002','HB113','HC208') $level }
+    return , $out
+  }
+  # ---- summit ("dianfeng zhengba") subsystem ----
+  # md.summit is replaced wholesale by rpcSummitUpload, so every key the views read must be present.
+  function H-SummitTeams($st) {
+    # one team = our deployed line-up snapshot; stored on the save as stm (array of {heroes, zhuwei})
+    if (H-Has $st 'stm' -and @($st.mt) -eq 0 -and @($st.stm).Count -gt 0) { return , @($st.stm) }
+    return , @()
+  }
+  function H-SummitJ($st) {
+    $rp = 0; if (H-Has $st 'srp') { $rp = [int]$st.srp }
+    $ap = 0; if (H-Has $st 'sap') { $ap = [int]$st.sap }
+    $cn = 0; if (H-Has $st 'scn') { $cn = [int]$st.scn }
+    $jn = 0; if (H-Has $st 'sjn') { $jn = [int]$st.sjn }
+    $wn = 0; if (H-Has $st 'swn') { $wn = [int]$st.swn }
+    # Build the team slots straight from the save: `@(H-Slots $st)` collapses to one joined string
+    # when the function returns an array through the pipeline, so read $st.slots directly.
+    $owned = @($st.hero) + @($st.xheroes)
+    $src = @($st.slots)
+    $seen = @{}
+    $slotJ = @(); $hp = @()
+    for ($si = 0; $si -lt 7; $si++) {
+      $t = $null
+      if ($si -lt $src.Count -and $src[$si]) {
+        $c = ([string]$src[$si]).Trim()
+        if ($c -ne '' -and ($owned -contains $c) -and -not $seen.ContainsKey($c)) { $t = $c; $seen[$c] = 1 }
+      }
+      if (-not $t -and $si -eq 0 -and $st.hero) { $t = [string]$st.hero }
+      if ($t) {
+        $slotJ += ('"' + $t + '"')
+        $hj = H-HeroAny $st $t
+        if ($hj) { $hp += ('"' + $t + '":' + $hj) }
+      } else { $slotJ += 'null' }
+    }
+    $heroes = '{' + ($hp -join ',') + '}'
+    # the summit runs three line-ups ("dianfeng san tao"); the prep screen indexes teams[1..3]
+    $teamJ = '{"slots":[' + ($slotJ -join ',') + '],"heroes":' + $heroes + ',"zhuwei":{"slots":[null,null,null],"positions":[],"saved_slots":[]}}'
+    $teamEmpty = '{"slots":[null,null,null,null,null,null,null],"heroes":{},"zhuwei":{"slots":[null,null,null],"positions":[],"saved_slots":[]}}'
+    $teamsJ = '[' + $teamJ + ',' + $teamEmpty + ',' + $teamEmpty + ']'
+    $zw = '{"slots":[null,null,null],"positions":[],"saved_slots":[]}'
+    return '{"lastRankPoints":' + $rp + ',"rank":0,"rankPoints":' + $rp + ',"attPoints":' + $ap + ',"combatNum":' + $cn + ',"joinNum":' + $jn + ',"recordWinNumAnother":' + $wn + ',"heroes":' + $heroes + ',"heroines":{},"teams":' + $teamsJ + ',"zhuwei":' + $zw + ',"storeItemRecord":{},"lastDbRank":0,"lastUpdateSummitId":0,"lastBonusSummitId":0,"lastNewbieBonusSummitId":0,"dingjiWinNum":0,"dingjiNum":0}'
+  }
+  # ---- book store ("menpai miji": the summit / formation screens need it) ----
+  function H-BookStoreJ($st) {
+    # books: tid -> {name, locked, level, ...}; the summit line-up screen reads bookStore.books[tid].locked
+    $bk = @{}
+    if (H-Has $st 'books') { foreach ($p in $st.books.PSObject.Properties) { $bk[[string]$p.Name] = $p.Value } }
+    $parts = @()
+    foreach ($k in $bk.Keys) {
+      $b = $bk[$k]
+      $nm = ''; if ($b -and (H-Has $b 'name')) { $nm = [string]$b.name }
+      $lk = 'true'; if ($b -and (H-Has $b 'locked')) { if ($b.locked) { $lk = 'true' } else { $lk = 'false' } }
+      $lvv = 1; if ($b -and (H-Has $b 'level')) { $lvv = [int]$b.level }
+      $parts += ('"' + $k + '":{"tid":"' + $k + '","name":"' + ($nm -replace '"', '') + '","locked":' + $lk + ',"level":' + $lvv + '}')
+    }
+    return '{"books":{' + ($parts -join ',') + '},"wuhun":{},"showBook":{},"activeBook":{},"activeBook2":{},"activeBook3":{}}'
+  }
+  # ---- qiyu ("jianghu huodong") ----
+  # QiyuView iterates md.eventInfo with pairs(); each entry needs reward_config / startTime / endTime.
+  # Activity ids come from the cfg table "qiyu" (QY0xx).
+  $qiyuIds = $null
+  function H-QiyuIds {
+    if (-not $script:qiyuIds) {
+      $r = H-CfgRaw 'qiyu' ''
+      $list = @()
+      try {
+        foreach ($line in [System.IO.File]::ReadLines((Join-Path $rootDir 'decomp\cfg\qiyu.txt'))) {
+          $ti = $line.IndexOf("`t"); if ($ti -le 0) { continue }
+          $k = $line.Substring(0, $ti)
+          if ($k -match '^QY\d+$') { $list += $k }
+        }
+      } catch {}
+      if ($list.Count -eq 0) { $list = @('QY004') }
+      $script:qiyuIds = $list
+    }
+    return , $script:qiyuIds
+  }
+  function H-EventInfoJ($st) {
+    # md.eventInfo gates the "credit event" strip of QiyuView. That strip needs a whole reward_config
+    # schema we do not model, and feeding it partial rows crashes the scroll list (setVisible gets a
+    # number). An empty table is expected by the client (it tests for nil first), so ship empty.
+    return '{}'
+  }
+  # ---- assistant: quests / daily quests (DailyQuestView reads md.quests and md.dailyQuests) ----
+  # quest row: {id, name, desc, icon, trackType, param, bonus{type,value}}; status 0 = in progress,
+  # 1 = finishable, 2 = claimed (2 are hidden by the view).
+  function H-QuestsJ($st, $claimable) {
+    $parts = @()
+    $ids = @()
+    try {
+      foreach ($line in [System.IO.File]::ReadLines((Join-Path $rootDir 'decomp\cfg\quests.txt'))) {
+        $ti = $line.IndexOf("`t"); if ($ti -le 0) { continue }
+        $k = $line.Substring(0, $ti)
+        if ($k -match '^Q\d{4}$') { $ids += $k }
+        if ($ids.Count -ge 12) { break }
+      }
+    } catch {}
+    foreach ($qid in $ids) {
+      $c = H-CfgRow 'quests' $qid
+      $nm = 'str_' + $qid + '_name'; $ds = 'str_' + $qid + '_desc'; $ic = 'Q0000'
+      if ($c) {
+        if (H-Has $c 'name') { $nm = [string]$c.name }
+        if (H-Has $c 'desc') { $ds = [string]$c.desc }
+        if (H-Has $c 'icon') { $ic = [string]$c.icon }
+      }
+      $st2 = 0; if ($claimable) { $st2 = 1 }
+      $parts += ('"' + $qid + '":{"id":"' + $qid + '","tid":"' + $qid + '","name":"' + $nm + '","desc":"' + $ds + '","icon":"' + $ic + '","status":' + $st2 + ',"progress":1,"total":1}')
+    }
+    return '{' + ($parts -join ',') + '}'
+  }
+  function H-DailyQuestsJ($st, $claimable) {
+    $parts = @()
+    $ids = @()
+    try {
+      foreach ($line in [System.IO.File]::ReadLines((Join-Path $rootDir 'decomp\cfg\dailyquest.txt'))) {
+        $ti = $line.IndexOf("`t"); if ($ti -le 0) { continue }
+        $k = $line.Substring(0, $ti)
+        if ($k -match '^DQ\d{3}$') { $ids += $k }
+        if ($ids.Count -ge 10) { break }
+      }
+    } catch {}
+    foreach ($did in $ids) {
+      $c = H-CfgRow 'dailyquest' $did
+      $nm = 'str_' + $did + '_name'; $ds = 'str_' + $did + '_desc'; $ic = 'Q0000'
+      if ($c) {
+        if (H-Has $c 'name') { $nm = [string]$c.name }
+        if (H-Has $c 'desc') { $ds = [string]$c.desc }
+        if (H-Has $c 'icon') { $ic = [string]$c.icon }
+      }
+      $st2 = 0; if ($claimable) { $st2 = 1 }
+      $parts += ('"' + $did + '":{"id":"' + $did + '","tid":"' + $did + '","name":"' + $nm + '","desc":"' + $ds + '","icon":"' + $ic + '","status":' + $st2 + ',"progress":1,"total":1}')
+    }
+    return '{' + ($parts -join ',') + '}'
   }
   function H-ListJ($list, $fn) {
     $p = @()
@@ -902,6 +1398,31 @@ $script:handler = {
       if (Test-Path $variantFile) { $variant = (Get-Content $variantFile -Raw).Trim() }
       $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 
+      # ---- wire type normalisation ----------------------------------------------------------
+      # The client puts only ONE byte on the wire, so an RPC numbered >= 256 arrives as (n & 0xFF):
+      #   351->95, 352->96, 1121->97, 282->26, 316->60, 261->5 ... (see docs, "wire type" note)
+      # Some of those low bytes collide with a smaller RPC, so a few need a field check to tell
+      # the two apart. Normalise back to the RPC number before dispatching.
+      $rawJson = $json
+      switch ($type) {
+        45 { $type = 301 }                                     # rpcBuySummitItem
+        46 { $type = 302 }                                     # rpcSummitSetZhuweiHero
+        47 { $type = 303 }                                     # rpcSummitUpload
+        48 { $type = 304 }                                     # rpcSummitCombat
+        49 { $type = 305 }                                     # rpcSummitResetZhuweiSlot
+        50 { $type = 306 }                                     # rpcSummitResetZhuweiHeroSlot
+        81 { $type = 337 }                                     # rpcRaidUseDope (raid "saodang")
+        51 { if ($rawJson -match '"index"') { $type = 307 } }  # else keep 51 = rpcGetGameData
+        52 { if ($rawJson -match '"index"' -and $rawJson -notmatch '"type"') { $type = 308 } } # else 52 = rpcPickHero
+        53 { if ($rawJson -notmatch '"zid"' -and $rawJson -notmatch '"lid"') { $type = 309 } } # else 53 = rpcCombat
+        55 { if ($rawJson -notmatch '"slots"') { $type = 311 } }   # else 55 = rpcSetSlots
+        56 { if ($rawJson -notmatch '"tid"') { $type = 312 } }     # else 56 = rpcUseSouls
+        57 { if ($rawJson -notmatch '"fid"') { $type = 313 } }     # else 57 = rpcSetFormation
+        58 { if ($rawJson -notmatch '"eid"' -and $rawJson -notmatch '"hid"') { $type = 314 } } # else 58 = rpcWearEquip
+        59 { if ($rawJson -match '"swap"') { $type = 315 } }       # else 59 = rpcTakeOffEquip
+      }
+      # --------------------------------------------------------------------------------------
+
       if ($variant -eq 'noreply') {
         H-Log "variant=noreply, skipping"
         continue
@@ -914,7 +1435,9 @@ $script:handler = {
       $resp = '{"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0,"r":0}'
       if ($variant -eq 'ct') { $resp = '{"clientTime":' + $now + ',"serverTime":' + $now + ',"resetTime":' + $now + '}' }
       if ($variant -eq 'zones' -or $variant -eq '') { $resp = '{"serverTime":' + $now + ',"resetTime":' + $now + ',"numOpenZones":1,"result":0}' }
-      if ($type -eq 51) {
+      if ($type -eq 51 -or $type -eq 125) {
+        # 51 rpcGetGameData / 125 rpcResumeGameData (reconnect without a fresh login): both need the whole
+        # client model (md.*), so they share one builder.
         $st = H-Load
         # settle exp that is already past a threshold (old saves used 100 x level)
         $chg = $false
@@ -943,8 +1466,8 @@ $script:handler = {
         $koujuesJ = '{' + ($kjParts -join ',') + '}'
         $storyJ = 'false'; if ($st.hero) { $storyJ = 'true' }
         $record = '{"version":1,"storyPlayed":' + $storyJ + ',"campaignRaidsNum":10,"dailySignUp":{"lastTime":0},"jianzhong":{"leftNum":0},"nextPickTimes":[0,0,0],"remainPicks":[5,1,1],"firstPaidPick":{"A":true,"B":true,"firstFree":true},"tenPicksValue":0,"continuousRewards":{"rewards":{}},"ftueDone":true,"login":{"creditBonus":0,"totalLoginDays":1}}'
-        $mtree = '{"in_time":0,"normal_times":0,"prayer_times":0,"left_boxes":0,"conf":{"max_times":3,"special":false,"free_times":0,"vip_free_times":0,"prayer_credits":0,"normal_credits":0,"effects":[],"week_day":0,"day_time":0}}'
-        $resp = '{"success":true,"chief":' + $chief + ',"openStores":{},"record":' + $record + ',"campaigns":' + $camps + ',"moneyTree":' + $mtree + ',"jianghu":{"code":"WXQ001","invited":[],"redeemed_bonus":[],"can_redeem":[]},"summit":{"lastRankPoints":0,"lastRank":0,"rank":0,"rankPoints":0,"attPoints":0,"combatNum":0,"joinNum":0,"heroes":{},"heroines":{},"teams":[],"zhuwei":{"slots":[],"positions":[],"saved_slots":[]}},"juxian":{"soulPoint":0,"duration":0,"lastUpdateTime":0},"zhuwei":{"slots":[],"positions":[],"saved_slots":[]},"vip":{"packageItem":{},"normalItem":{},"vipItem":{},"freeHeroes":[]},"tianxia":{"no_season_config":true,"season_begin_time":0,"season_end_time":0},"xuezhan":{"totalFights":0,"stars":{},"numScrolls":{},"lastFightTime":0,"dailyLimit":0,"attGiven":{},"attributes":[],"tripleBonus":{}},"yudong":{"lastUpdateTime":0,"leftNum":0},"arena":' + (H-ArenaJ $st) + ',"xiulian":' + (H-XiulianJ $st) + ',"cantloss":{"yuanshen":0,"nextBossTid":"","curBossTid":"","bossStatus":"","nextBossSpawnTime":0,"bossExpireTime":0},"heroes":' + $heroesJ + $slotsJ + ',"items":' + (H-BagJ $st.items) + ',"limitedItems":{},"newyuekaItems":{},"equips":' + $equipsJ + ',"timedEquips":{},"skills":' + (H-ListJ $st.skills 'H-SkillJ') + ',"formations":' + (H-ListJ $st.forms 'H-FormJ') + $(if ($st.fid) { ',"currentFid":"' + [string]$st.fid + '"' } else { '' }) + ',"parts":' + (H-BagJ $st.parts) + ',"doubleGems":{},"soulStones":' + (H-StonesJ $st) + ',"gems":' + (H-BagJ $st.gems) + ',"koujues":' + $koujuesJ + ',"souls":' + (H-BagJ $st.souls) + ',"quests":{},"questCounters":{},"dailyQuests":{},"dailyQuestCounters":{},"oldPlayerQuests":{},"oldPlayerCounters":{},"friends":[],"rivals":[],"mails":[],"fights":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $mtree = '{"in_time":0,"normal_times":0,"prayer_times":0,"left_boxes":0,"last_prayer_bonus":0,"redeemed_pkg":[],"activity":1,"end_time":' + ($now + 86400 * 7) + ',"boxes":[],"conf":{"max_times":3,"max_cond":3,"special":false,"free_times":0,"vip_free_times":0,"prayer_credits":0,"normal_credits":0,"effects":[],"items":{"1":{"limit":1,"name":"str_yuanbao","icon":"icn_yuanbb3"}},"week_day":0,"day_time":0}}'
+        $resp = '{"success":true,"chief":' + $chief + ',"openStores":{},"record":' + $record + ',"campaigns":' + $camps + ',"moneyTree":' + $mtree + ',"jianghu":{"code":"WXQ001","invited":[],"redeemed_bonus":[],"can_redeem":[]},"summit":' + (H-SummitJ $st) + ',"juxian":{"soulPoint":0,"duration":0,"lastUpdateTime":0},"zhuwei":{"slots":[],"positions":[],"saved_slots":[]},"vip":{"packageItem":{},"normalItem":{},"vipItem":{},"freeHeroes":[]},"tianxia":{"no_season_config":true,"season_begin_time":0,"season_end_time":0},"xuezhan":{"totalFights":0,"stars":{},"numScrolls":{},"lastFightTime":0,"dailyLimit":0,"attGiven":{},"attributes":[],"tripleBonus":{}},"yudong":{"lastUpdateTime":0,"leftNum":0,"opened":true,"ticket":0,"freeRefreshNum":0,"useRefreshNum":0,"storeItemRecord":{},"tools":{},"attributes":{}},"newyueka":{"cards":["newyk004"],"totalCredits":18000,"surplusTime":0},"arena":' + (H-ArenaJ $st) + ',"xiulian":' + (H-XiulianJ $st) + ',"cantloss":{"yuanshen":0,"nextBossTid":"","curBossTid":"","bossStatus":"","nextBossSpawnTime":0,"bossExpireTime":0},"heroes":' + $heroesJ + $slotsJ + ',"items":' + (H-BagJ $st.items) + ',"limitedItems":{},"newyuekaItems":{},"equips":' + $equipsJ + ',"timedEquips":{},"skills":' + (H-ListJ $st.skills 'H-SkillJ') + ',"formations":' + (H-ListJ $st.forms 'H-FormJ') + $(if ($st.fid) { ',"currentFid":"' + [string]$st.fid + '"' } else { '' }) + ',"parts":' + (H-BagJ $st.parts) + ',"doubleGems":{},"soulStones":' + (H-StonesJ $st) + ',"gems":' + (H-BagJ $st.gems) + ',"koujues":' + $koujuesJ + ',"souls":' + (H-BagJ $st.souls) + ',"bookStore":' + (H-BookStoreJ $st) + ',"eventInfo":' + (H-EventInfoJ $st) + ',"dailyChargeReward":{"enabled":false},"trade":{},"dailySignUp":{"level":1},"activity":{},"quests":' + (H-QuestsJ $st $false) + ',"questCounters":{},"dailyQuests":' + (H-DailyQuestsJ $st $false) + ',"dailyQuestCounters":{},"oldPlayerQuests":{},"oldPlayerCounters":{},"friends":[],"rivals":[],"mails":[],"fights":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         H-Log "gamedata reply hero=$($st.hero) level=$($st.level) credits=$($st.credits) equips=$($eqParts.Count) campaigns=$camps"
       }
       if ($type -eq 62) {
@@ -998,6 +1521,52 @@ $script:handler = {
             H-Save $st
             $resp = '{"success":true,' + $heroPart + '"allBonuses":[{"coins":{"tid":"IM001","count":' + $coinBonus + '}}],"chief":' + (H-Chief $st) + ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
             H-Log "pick type=$ptype cost=$cost grade=$g hero=$newTid coins+$coinBonus credits=$($st.credits) heroes=$(@($st.xheroes).Count + 1)"
+          }
+        }
+        if ($ptype -eq 4 -or $ptype -eq 5 -or $ptype -eq 6) {
+          # multi-pick hero draw ("lianxu xunfang"): 4 = 100-li x10, 5 = same at a 9% discount, 6 = 1000-li x10.
+          # Costs 90 / 90 / 270 xunxialing (ID069); every draw gives a hero, replies carry "heroes" (array)
+          # and pickItem.count for the token the client decrements itself.
+          $st = H-Load
+          $n = 10
+          $tok = @(90, 90, 270)[[Math]::Max(0, [Math]::Min(2, $ptype - 4))]
+          $have = H-BagGet $st.items 'ID069'
+          if ($have -lt $tok) {
+            $resp = '{"success":false,"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+            H-Log "multi pick type=$ptype refused: tokens $have < $tok"
+          } else {
+            H-BagSet $st.items 'ID069' ($have - $tok)
+            $heroesJ = @()
+            $hlistJ = @()
+            $owned = @($st.hero) + @($st.xheroes)
+            $gain = @()
+            for ($pi = 0; $pi -lt $n; $pi++) {
+              $free = @($HeroTids | Where-Object { $owned -notcontains $_ })
+              if ($free.Count -eq 0) { $free = @($HeroTids) }
+              if ($free.Count -eq 0) { break }
+              $g = 'D'
+              if ($ptype -eq 6) { $g = 'B'; if ($rng.Next(100) -ge 70) { $g = 'A' } }
+              else { $g = 'C'; if ($rng.Next(100) -ge 60) { $g = 'B' } }
+              $pool = @($free | Where-Object { ([string]$_).Substring(1, 1) -eq $g })
+              if ($pool.Count -eq 0) { $pool = $free }
+              $tid = [string]$pool[$rng.Next($pool.Count)]
+              $idx = @($st.xheroes).Count
+              $st.xheroes = @($st.xheroes) + $tid
+              $owned += $tid
+              $gain += $tid
+              $hj = H-HeroX $tid $idx
+              $heroesJ += $hj
+              # hlist entries: {type:'hero', ...hero fields} - the multi-pick scene reads hlist[i].type
+              $hlistJ += ('{"type":"hero",' + $hj.TrimStart('{'))
+            }
+            $coinBonus = 0
+            if ($ptype -eq 6) { $coinBonus = 800000 } else { $coinBonus = 200000 }
+            $st.coins = [int64]$st.coins + $coinBonus
+            H-Save $st
+            $left = H-BagGet $st.items 'ID069'
+            $pickJ = 'null'; if ($left -gt 0) { $pickJ = '{"tid":"ID069","count":' + $left + '}' }
+            $resp = '{"success":true,"heroes":[' + ($heroesJ -join ',') + '],"hlist":[' + ($hlistJ -join ',') + '],"pickItem":' + $pickJ + ',"allBonuses":[{"coins":{"tid":"IM001","count":' + $coinBonus + '}}],"items":' + (H-BagJ $st.items) + ',"chief":' + (H-Chief $st) + ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+            H-Log "multi pick type=$ptype n=$($gain.Count) tokens-$tok left=$left coins+$coinBonus heroes=$($gain -join ',')"
           }
         }
       }
@@ -1663,6 +2232,398 @@ $script:handler = {
           H-Log "soulstone type=$type oid=$oid hid=$($s.hid)"
         }
       }
+      # ---------------- equipment forge: recast / clear / zhulian / tp / gems ----------------
+      if ($type -eq 71 -and $json -match '"eid"' -and $json -notmatch '"heroId"') {
+        # rpcCastEquip {eid}: re-roll base and growth inside the cfg range (best of two rolls); costs one
+        # ID003 and round(value / 5) coins, both taken off by the client from the reply numbers
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eq = H-EquipFind $st ([string]$rq.eid)
+        $c = $null; $cost = 0
+        if ($eq) { $c = H-CfgRow 'equips' $eq.tid; $cost = [int][Math]::Round((H-EquipVal $eq) / 5.0, [MidpointRounding]::AwayFromZero) }
+        if (-not $eq -or -not $c -or -not $c.mainAttr -or -not $c.mainAttr.type -or (H-BagGet $st.items 'ID003') -lt 1 -or [int64]$st.coins -lt $cost) {
+          $resp = '{"success":false' + $tail
+          H-Log "equip cast eid=$($rq.eid) refused"
+        } else {
+          $ma = $c.mainAttr
+          $r1 = [Math]::Max($rng.NextDouble(), $rng.NextDouble()); $r2 = [Math]::Max($rng.NextDouble(), $rng.NextDouble())
+          H-Prop $eq 'attr' ([int][Math]::Round([double]$ma.initMin + ([double]$ma.initMax - [double]$ma.initMin) * $r1))
+          H-Prop $eq 'grow' ([Math]::Round([double]$ma.upgradeMin + ([double]$ma.upgradeMax - [double]$ma.upgradeMin) * $r2, 2))
+          H-Prop $eq 'mt' ([string]$ma.type)
+          if (-not $eq.ben) { H-Prop $eq 'ben' (H-J $c.benefit) }
+          $st.coins = [int64]$st.coins - $cost
+          H-BagSet $st.items 'ID003' ((H-BagGet $st.items 'ID003') - 1)
+          H-Save $st
+          $extra = ''
+          if ($eq.hid) { $hj = H-HeroAny $st ([string]$eq.hid); if ($hj) { $extra = ',"hero":' + $hj } }
+          $resp = '{"success":true,"coins":' + $cost + ',"itemTid":"ID003","itemNum":1,"equip":' + (H-Equip $eq) + $extra + $tail
+          H-Log "equip cast eid=$($eq.id) -> base=$($eq.attr) grow=$($eq.grow) cost=$cost"
+        }
+      }
+      if ($type -eq 146 -and $json -match '"eid"') {
+        # 402 (wire 146) rpcOneKeyClearEquip {eid}: enhancement level back to 1
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eq = H-EquipFind $st ([string]$rq.eid)
+        if (-not $eq) {
+          $resp = '{"success":false,"reason":"str_max_level"' + $tail
+        } else {
+          H-Prop $eq 'lv' 1
+          H-Save $st
+          $extra = ''
+          if ($eq.hid) { $hj = H-HeroAny $st ([string]$eq.hid); if ($hj) { $extra = ',"hero":' + $hj + ',"heroes":[' + $hj + ']' } }
+          $resp = '{"success":true,"equip":' + (H-Equip $eq) + $extra + $tail
+          H-Log "equip clear eid=$($eq.id) -> level 1"
+        }
+      }
+      if ($type -eq 228 -and $json -match '"pos"') {
+        # rpcUnlockZhulianPos {eid, pos (0-based)}: open a zhulian seat for credits (cfg cost<pos>)
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eq = H-EquipFind $st ([string]$rq.eid); $pos = [int]$rq.pos
+        if ($eq -and $pos -ge 0 -and $pos -le 2) {
+          $sw = H-EquipSw $eq
+          $sw[$pos].lock = $false
+          H-Prop $eq 'sw' $sw
+          $cost = 0; $zc = H-CfgRow 'zhulian' 'cost'
+          if ($zc -and $zc.('cost' + $pos)) { $ec = H-CfgRow 'equips' $eq.tid; if ($ec -and $ec.grade) { $cost = [int]$zc.('cost' + $pos).([string]$ec.grade) } }
+          $st.credits = [Math]::Max(0, [int]$st.credits - $cost)
+          H-Save $st
+          H-Log "zhulian unlock eid=$($eq.id) pos=$pos cost=$cost credits"
+        }
+        $ej = '{}'; if ($eq) { $ej = H-Equip $eq }
+        $resp = '{"success":true,"chief":{"credits":' + [int]$st.credits + '},"equips":' + $ej + $tail
+      }
+      if ($type -eq 229 -and $json -match '"opType"') {
+        # rpcZhulianEquipment {opType: zhulian|gulian, eid, pos (0-based), prop: item tid}
+        #   zhulian + normal stone: new prop (weighted from the stone's cfg drops), new linked equip, both numbers
+        #   zhulian + ID068 / ID773 / ID774: new linked equip only;  zhulian + ID078: new connect ratio only
+        #   gulian (ID003): new active number only
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eq = H-EquipFind $st ([string]$rq.eid); $pos = [int]$rq.pos; $prop = [string]$rq.prop; $op = [string]$rq.opType
+        $props = H-Big 'zhulian' 'props'
+        if (-not $eq -or $pos -lt 0 -or $pos -gt 2 -or -not $props -or -not $prop -or (H-BagGet $st.items $prop) -lt 1) {
+          $resp = '{"success":false' + $tail
+          H-Log "zhulian eid=$($rq.eid) pos=$pos prop=$prop refused"
+        } else {
+          $sw = H-EquipSw $eq; $s = $sw[$pos]
+          $newEq = {
+            $pool = @(H-Big 'zhulian' 'suits' | Where-Object { $_ -and [string]$_.tid -ne [string]$eq.tid })
+            if ($pool.Count -eq 0) { return '' }
+            $tot = 0; foreach ($p in $pool) { $tot += [Math]::Max(1, [int]$p.weight) }
+            $k = $rng.Next([Math]::Max(1, $tot))
+            foreach ($p in $pool) { $k -= [Math]::Max(1, [int]$p.weight); if ($k -lt 0) { return [string]$p.tid } }
+            return [string]$pool[0].tid
+          }
+          $rollC = { param($pc) return [Math]::Round([double]$pc.connectMin + ([double]$pc.connectMax - [double]$pc.connectMin) * $rng.NextDouble(), 3) }
+          $rollA = { param($pc) return [Math]::Round([double]$pc.activeMin + ([double]$pc.activeMax - [double]$pc.activeMin) * $rng.NextDouble()) }
+          if ($op -eq 'gulian') {
+            $pc = $null; if ($s.zid) { $pc = $props.([string]$s.zid) }
+            if ($pc) { $s.ab = & $rollA $pc }
+          } elseif (@('ID068', 'ID773', 'ID774') -contains $prop) {
+            if ($s.zid) { $s.eid = & $newEq }
+          } elseif ($prop -eq 'ID078') {
+            $pc = $null; if ($s.zid) { $pc = $props.([string]$s.zid) }
+            if ($pc) { $s.cb = & $rollC $pc }
+          } else {
+            $zid = ''
+            $ic = H-CfgRow 'items' $prop
+            $dr = @(); if ($ic -and $ic.drops) { $dr = @($ic.drops | Where-Object { $_ -and $props.([string]$_.tid) }) }
+            if ($dr.Count -gt 0) {
+              $tot = 0; foreach ($p in $dr) { $tot += [Math]::Max(1, [int]$p.weight) }
+              $k = $rng.Next([Math]::Max(1, $tot)); $zid = [string]$dr[0].tid
+              foreach ($p in $dr) { $k -= [Math]::Max(1, [int]$p.weight); if ($k -lt 0) { $zid = [string]$p.tid; break } }
+            } else {
+              $all = @($props.PSObject.Properties.Name); $zid = [string]$all[$rng.Next($all.Count)]
+            }
+            $pc = $props.$zid
+            $s.zid = $zid; $s.eid = & $newEq; $s.cb = & $rollC $pc; $s.ab = & $rollA $pc
+          }
+          $s.lock = $false
+          H-Prop $eq 'sw' $sw
+          H-BagSet $st.items $prop ((H-BagGet $st.items $prop) - 1)
+          H-Save $st
+          $resp = '{"success":true,"item":{' + (H-ItemRef $st $prop) + '},"equips":' + (H-Equip $eq) + $tail
+          H-Log "zhulian $op eid=$($eq.id) pos=$pos prop=$prop -> zid=$($s.zid) link=$($s.eid) cb=$($s.cb) ab=$($s.ab)"
+        }
+      }
+      if ($type -eq 7 -and $json -match '"oriId"') {
+        # 263 (wire 7) rpcPassZhulian {oriId: donor, tarId}: the donor's three seats move to the target, costs one ID181
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $ori = H-EquipFind $st ([string]$rq.oriId); $tar = H-EquipFind $st ([string]$rq.tarId)
+        if (-not $ori -or -not $tar -or (H-BagGet $st.items 'ID181') -lt 1) {
+          $resp = '{"success":false' + $tail
+          H-Log "zhulian pass $($rq.oriId) -> $($rq.tarId) refused"
+        } else {
+          H-Prop $tar 'sw' (H-EquipSw $ori)
+          H-Prop $ori 'sw' @(1..3 | ForEach-Object { [pscustomobject]@{ lock = $false; eid = ''; zid = ''; cb = 0; ab = 0 } })
+          H-BagSet $st.items 'ID181' ((H-BagGet $st.items 'ID181') - 1)
+          H-Save $st
+          $extra = ''
+          if ($tar.hid) { $hj = H-HeroAny $st ([string]$tar.hid); if ($hj) { $extra += ',"tarHero":' + $hj } }
+          if ($ori.hid) { $hj = H-HeroAny $st ([string]$ori.hid); if ($hj) { $extra += ',"oriHero":' + $hj } }
+          $resp = '{"success":true,"tarEquip":' + (H-Equip $tar) + ',"oriEquip":' + (H-Equip $ori) + $extra + ',"item":{' + (H-ItemRef $st 'ID181') + '}' + $tail
+          H-Log "zhulian pass $($ori.id) -> $($tar.id)"
+        }
+      }
+      if ($type -eq 35 -and $json -match '"eid"') {
+        # 291 (wire 35) rpcTpEquip {eid}: next tp level (max 20), always succeeds; the materials (cfg equipsup,
+        # by target level and grade letter) are taken off by the client itself
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eq = H-EquipFind $st ([string]$rq.eid)
+        $fail = ''
+        if (-not $eq -or -not $eq.mt) { $fail = 'str_max_level' }
+        elseif ((H-EquipTp $eq) -ge 20) { $fail = 'str_max_level' }
+        $need = @()
+        if (-not $fail) {
+          $ec = H-CfgRow 'equips' $eq.tid
+          $letter = 'A'; if ($ec -and $ec.grade) { $letter = @('D', 'D', 'C', 'B', 'A')[[Math]::Max(0, [Math]::Min(4, [int]$ec.grade))] }
+          $up = H-CfgRow 'equipsup' ([string]((H-EquipTp $eq) + 1))
+          if ($up -and $up.$letter) { $need = @($up.$letter) }
+          foreach ($n in $need) { if ($n -and $n.tid -and (H-BagGet $st.items $n.tid) -lt [int]$n.num) { $fail = 'str_item_not_enough' } }
+        }
+        if ($fail) {
+          $resp = '{"success":false,"reason":"' + $fail + '"' + $tail
+          H-Log "equip tp eid=$($rq.eid) refused: $fail"
+        } else {
+          foreach ($n in $need) { if ($n -and $n.tid) { H-BagSet $st.items $n.tid ((H-BagGet $st.items $n.tid) - [int]$n.num) } }
+          H-Prop $eq 'tp' ((H-EquipTp $eq) + 1)
+          H-Save $st
+          $extra = ''
+          if ($eq.hid) { $hj = H-HeroAny $st ([string]$eq.hid); if ($hj) { $extra = ',"hero":' + $hj + ',"heroes":[' + $hj + ']' } }
+          $resp = '{"success":true,"equip":' + (H-Equip $eq) + $extra + $tail
+          H-Log "equip tp eid=$($eq.id) -> tp=$($eq.tp)"
+        }
+      }
+      if ($type -eq 61 -and $json -match '"fromId"') {
+        # 317 (wire 61) rpcPassEquipTp {fromId: donor, toId}: the target takes the donor's tp level, the donor
+        # goes back to 0; the client takes one ID235 itself
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $from = H-EquipFind $st ([string]$rq.fromId); $to = H-EquipFind $st ([string]$rq.toId)
+        if (-not $from -or -not $to -or (H-BagGet $st.items 'ID235') -lt 1) {
+          $resp = '{"success":false,"reason":"str_item_not_enough"' + $tail
+          H-Log "equip tp pass $($rq.fromId) -> $($rq.toId) refused"
+        } else {
+          H-Prop $to 'tp' (H-EquipTp $from)
+          H-Prop $from 'tp' 0
+          H-BagSet $st.items 'ID235' ((H-BagGet $st.items 'ID235') - 1)
+          H-Save $st
+          $hp = @(); foreach ($h in @(@([string]$from.hid, [string]$to.hid) | Where-Object { $_ } | Select-Object -Unique)) { $hj = H-HeroAny $st $h; if ($hj) { $hp += $hj } }
+          $resp = '{"success":true,"equips":[' + (H-Equip $from) + ',' + (H-Equip $to) + '],"heroes":[' + ($hp -join ',') + ']' + $tail
+          H-Log "equip tp pass $($from.id) -> $($to.id) tp=$($to.tp)"
+        }
+      }
+      if ($type -eq 30 -and $json -match '"fromTid"') {
+        # 286 (wire 30) rpcSynthesizeGems {fromTid, toTid, num}: num gems of toTid out of fromTid gems (cfg
+        # synthesizeNum per level step) plus coins; the client applies needGems / coinsCost itself
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $from = [string]$rq.fromTid; $to = [string]$rq.toTid; $num = [Math]::Max(1, [int]$rq.num)
+        $gc = H-Big 'gems' 'gems'
+        $chain = @(); $cur = $to; $ok = $false
+        for ($i = 0; $i -lt 12 -and $gc -and $cur; $i++) {
+          $r = $gc.$cur; if (-not $r) { break }
+          $chain += $r
+          if ([string]$r.synthesizeTid -eq $from) { $ok = $true; break }
+          $cur = [string]$r.synthesizeTid
+        }
+        $gNeed = 1; $cNeed = 0
+        if ($ok) {
+          foreach ($r in $chain) { $gNeed = $gNeed * [Math]::Max(1, [int]$r.synthesizeNum) }
+          for ($i = $chain.Count - 1; $i -ge 0; $i--) { $cNeed = [int64]$chain[$i].coinCost + [Math]::Max(1, [int]$chain[$i].synthesizeNum) * $cNeed }
+        }
+        $gNeed = $gNeed * $num; $cNeed = $cNeed * $num
+        if (-not $ok -or (H-BagGet $st.gems $from) -lt $gNeed -or [int64]$st.coins -lt $cNeed) {
+          $resp = '{"success":false,"reason":"str_item_not_enough"' + $tail
+          H-Log "gem synth $from -> $to x$num refused (need $gNeed gems, $cNeed coins)"
+        } else {
+          H-BagSet $st.gems $from ((H-BagGet $st.gems $from) - $gNeed)
+          H-BagSet $st.gems $to ((H-BagGet $st.gems $to) + $num)
+          $st.coins = [int64]$st.coins - $cNeed
+          H-Save $st
+          $resp = '{"success":true,"coinsCost":' + $cNeed + ',"needGems":' + $gNeed + $tail
+          H-Log "gem synth $from x$gNeed -> $to x$num coins=$cNeed"
+        }
+      }
+      if ($type -eq 31 -and $json -match '"index"') {
+        # 287 (wire 31) rpcUnlockEquipGemsSlot {id, index (1-based)}: cfg unlockConfig cost, applied by the client
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eq = H-EquipFind $st ([string]$rq.id); $idx = [int]$rq.index
+        $uc = $null; $ul = H-CfgRow 'gems' 'unlockConfig'; if ($ul -and $idx -ge 1 -and $idx -le @($ul).Count) { $uc = @($ul)[$idx - 1] }
+        $fail = ''
+        if (-not $eq -or $idx -lt 1 -or $idx -gt 3) { $fail = 'str_max_level' }
+        elseif ($uc -and [int64]$st.coins -lt [int64]$uc.coinCost) { $fail = 'str_coins_not_enough' }
+        elseif ($uc -and $uc.itemTid -and (H-BagGet $st.items $uc.itemTid) -lt [int]$uc.itemNum) { $fail = 'str_item_not_enough' }
+        if ($fail) {
+          $resp = '{"success":false,"reason":"' + $fail + '"' + $tail
+          H-Log "gem slot unlock id=$($rq.id) index=$idx refused: $fail"
+        } else {
+          $gm = H-EquipGm $eq; $gm[$idx - 1].u = $true
+          H-Prop $eq 'gm' $gm
+          $extra = ''
+          if ($uc) {
+            if ([int64]$uc.coinCost -gt 0) { $st.coins = [int64]$st.coins - [int64]$uc.coinCost; $extra += ',"coinCost":' + [int64]$uc.coinCost }
+            if ($uc.itemTid) { H-BagSet $st.items $uc.itemTid ((H-BagGet $st.items $uc.itemTid) - [int]$uc.itemNum); $extra += ',"itemCost":' + [int]$uc.itemNum }
+          }
+          H-Save $st
+          $resp = '{"success":true' + $extra + ',"equip":' + (H-Equip $eq) + $tail
+          H-Log "gem slot unlock eid=$($eq.id) index=$idx"
+        }
+      }
+      if (($type -eq 32 -or $type -eq 33) -and $json -match '"index"' -and $json -match '"tid"') {
+        # 288 (wire 32) rpcMountGems {id, index, tid, gid} / 289 (wire 33) rpcUnmountGems {id, index, tid}: the
+        # client moves the gem between the bag and the slot itself
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eq = H-EquipFind $st ([string]$rq.id); $idx = [int]$rq.index; $gt = [string]$rq.tid
+        $fail = ''
+        if (-not $eq -or $idx -lt 1 -or $idx -gt 3) { $fail = 'str_max_level' }
+        elseif ($type -eq 32 -and (H-BagGet $st.gems $gt) -lt 1) { $fail = 'str_item_not_enough' }
+        if ($fail) {
+          $resp = '{"success":false,"reason":"' + $fail + '"' + $tail
+          H-Log "gem type=$type id=$($rq.id) index=$idx tid=$gt refused: $fail"
+        } else {
+          $gm = H-EquipGm $eq
+          if ($type -eq 32) {
+            if ($gm[$idx - 1].t) { H-BagSet $st.gems $gm[$idx - 1].t ((H-BagGet $st.gems $gm[$idx - 1].t) + 1) }
+            $gm[$idx - 1].t = $gt; $gm[$idx - 1].u = $true
+            H-BagSet $st.gems $gt ((H-BagGet $st.gems $gt) - 1)
+          } else {
+            if ($gm[$idx - 1].t) { H-BagSet $st.gems $gm[$idx - 1].t ((H-BagGet $st.gems $gm[$idx - 1].t) + 1) }
+            $gm[$idx - 1].t = ''
+          }
+          H-Prop $eq 'gm' $gm
+          H-Save $st
+          $extra = ''
+          if ($eq.hid) { $hj = H-HeroAny $st ([string]$eq.hid); if ($hj) { $extra = ',"heroes":[' + $hj + ']' } }
+          $resp = '{"success":true,"equip":' + (H-Equip $eq) + $extra + $tail
+          H-Log "gem $(if ($type -eq 32) { 'mount' } else { 'unmount' }) eid=$($eq.id) index=$idx tid=$gt"
+        }
+      }
+      if (($type -eq 128 -and $json -match '"newGem"') -or ($type -eq 129 -and $json -match '"currentTid"')) {
+        # 384 (wire 128) rpcSynthesizeDoubleGems {mainTid, secondTid, newGem, needItemTid, num} / 385 (wire 129)
+        # rpcDecomposeDoubleGems {currentTid}: the client moves the gems itself, the reply carries the cost item
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $dg = H-Big 'doublegems' 'doublegems'
+        $gt = [string]$rq.newGem; if ($type -eq 129) { $gt = [string]$rq.currentTid }
+        $row = $null; if ($dg -and $gt) { $row = $dg.$gt }
+        $it = ''; $n = 0
+        if ($row) { $it = [string]$row.needTid; if ($type -eq 128) { $n = [int]$row.synthesizeNum } else { $n = [int]$row.decomposeNum } }
+        $fail = ''
+        if (-not $row) { $fail = 'str_max_level' }
+        elseif ($it -and (H-BagGet $st.items $it) -lt $n) { $fail = 'str_item_not_enough' }
+        elseif ($type -eq 128 -and ((H-BagGet $st.gems $row.mainGem) -lt 1 -or (H-BagGet $st.gems $row.secondGem) -lt 1)) { $fail = 'str_item_not_enough' }
+        elseif ($type -eq 129 -and (H-BagGet $st.gems $gt) -lt 1) { $fail = 'str_item_not_enough' }
+        if ($fail) {
+          $resp = '{"success":false,"reason":"' + $fail + '"' + $tail
+          H-Log "double gem type=$type tid=$gt refused: $fail"
+        } else {
+          $sign = 1; if ($type -eq 129) { $sign = -1 }
+          H-BagSet $st.gems $row.mainGem ((H-BagGet $st.gems $row.mainGem) - $sign)
+          H-BagSet $st.gems $row.secondGem ((H-BagGet $st.gems $row.secondGem) - $sign)
+          H-BagSet $st.gems $gt ((H-BagGet $st.gems $gt) + $sign)
+          $itJ = ''
+          if ($it) { $left = (H-BagGet $st.items $it) - $n; H-BagSet $st.items $it $left; $itJ = ',"item":{"tid":"' + $it + '","count":' + $left + '}' }
+          H-Save $st
+          $resp = '{"success":true' + $itJ + $tail
+          H-Log "double gem $(if ($type -eq 128) { 'synth' } else { 'split' }) $gt"
+        }
+      }
+      # ---------------- skills: tp (jinjie) and wash (xilian) ----------------
+      if (($type -eq 154 -or $type -eq 155) -and $json -match '"sid"') {
+        # 410 (wire 154) rpcTpSkill {sid, hid} / 411 (wire 155) rpcWashSkill {sid, itemTid, hid}. Bag / worn
+        # skills keep tp and fa (free attribute {type, num}) on the save's skill; a hero's innate skill
+        # (id SK<hero tid>) keeps them in the ttp / tfa bags.
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $sid = [string]$rq.sid
+        $sk = $null; foreach ($x in @($st.skills)) { if ($x -and [string]$x.id -eq $sid) { $sk = $x } }
+        $inn = ''; $stid = ''; $tp = 0; $fa = $null
+        if ($sk) {
+          $stid = [string]$sk.tid; if (H-Has $sk 'tp') { $tp = [int]$sk.tp }; if (H-Has $sk 'fa') { $fa = $sk.fa }
+        } elseif ($sid -like 'SK*') {
+          $inn = $sid.Substring(2); $stid = H-InnateTid $inn
+          $v = H-BagObj $st 'ttp' $inn; if ($v) { $tp = [int]$v }
+          $fa = H-BagObj $st 'tfa' $inn
+        }
+        $fail = ''; $itemsJ = @(); $useJ = ''
+        if (-not $stid) { $fail = 'str_can_not_tp' }
+        elseif ($type -eq 154) {
+          $max = @{ D = 0; C = 10; B = 30; A = 50 }[$stid.Substring(1, 1)]; if ($inn) { $max = 50 }
+          $c = H-CfgRow 'skillTpLevel' ('SJ' + $tp)
+          if ($tp -ge [int]$max -or -not $c) { $fail = 'str_max_level' }
+          else {
+            $need = @()
+            if ($c.normal -and $c.normal.tid) { $need += $c.normal }
+            foreach ($b in @($c.breach)) { if ($b -and $b.tid) { $need += $b } }
+            $sc = H-CfgRow 'skills' $stid
+            if ($sc -and $sc.benefit) { $k = @($sc.benefit.PSObject.Properties.Name)[0]; if ($k -and $c.$k -and $c.$k.tid) { $need += $c.$k } }
+            foreach ($n in $need) { if ((H-BagGet $st.items $n.tid) -lt [int]$n.num) { $fail = 'str_item_not_enough' } }
+            if (-not $fail) {
+              foreach ($n in $need) { H-BagSet $st.items $n.tid ((H-BagGet $st.items $n.tid) - [int]$n.num); $itemsJ += '{"tid":"' + $n.tid + '","num":' + [int]$n.num + '}' }
+              $ntp = $tp + 1
+              $c1 = H-CfgRow 'skillTpLevel' ('SJ' + $ntp)
+              $g0 = [int]$c.grade; $g1 = $g0; if ($c1) { $g1 = [int]$c1.grade }
+              if ($ntp -ge 10 -and -not $fa) { $fa = H-FreeAttr $g1 '' }
+              elseif ($fa -and $g1 -ne $g0) {
+                $f0 = H-CfgRow 'skillFreeAttr' ([string]$g0); $f1 = H-CfgRow 'skillFreeAttr' ([string]$g1)
+                if ($f0 -and $f1 -and $f0.([string]$fa.type) -and $f1.([string]$fa.type)) { $fa = [pscustomobject]@{ type = [string]$fa.type; num = [int]([double]$fa.num + [double]$f1.([string]$fa.type).minNum - [double]$f0.([string]$fa.type).minNum) } }
+              }
+              $tp = $ntp
+            }
+          }
+        } else {
+          $it = [string]$rq.itemTid
+          $c = H-CfgRow 'skillTpLevel' ('SJ' + $tp)
+          if (-not $fa -or -not $c) { $fail = 'str_can_not_tp' }
+          elseif (-not $it -or (H-BagGet $st.items $it) -lt 1) { $fail = 'str_item_not_enough' }
+          else {
+            $keep = ''; if ($it -eq 'ID980') { $keep = [string]$fa.type }
+            $fa = H-FreeAttr ([int]$c.grade) $keep
+            H-BagSet $st.items $it ((H-BagGet $st.items $it) - 1)
+            $left = H-BagGet $st.items $it
+            $useJ = ',"useItem":' + $(if ($left -gt 0) { '{"tid":"' + $it + '","count":' + $left + '}' } else { 'null' })
+          }
+        }
+        if ($fail) {
+          $resp = '{"success":false,"reason":"' + $fail + '"' + $tail
+          H-Log "skill type=$type sid=$sid refused: $fail (tp=$tp)"
+        } else {
+          $extra = ''
+          if ($inn) {
+            H-BagPut $st 'ttp' $inn $tp
+            if ($fa) { H-BagPut $st 'tfa' $inn $fa }
+            H-Save $st
+            $hj = H-HeroAny $st $inn; if ($hj) { $extra = ',"hero":' + $hj + ',"heroes":[' + $hj + ']' }
+          } else {
+            H-Prop $sk 'tp' $tp
+            if ($fa) { H-Prop $sk 'fa' $fa }
+            H-Save $st
+            $extra = ',"skill":' + (H-SkillJ $sk)
+            if ((H-Has $sk 'hid') -and $sk.hid) { $hj = H-HeroAny $st ([string]$sk.hid); if ($hj) { $extra += ',"hero":' + $hj + ',"heroes":[' + $hj + ']' } }
+          }
+          $resp = '{"success":true,"itemConfig":[' + ($itemsJ -join ',') + ']' + $useJ + $extra + $tail
+          H-Log "skill $(if ($type -eq 154) { 'tp' } else { 'wash' }) sid=$sid tid=$stid -> tp=$tp fa=$(if ($fa) { "$($fa.type):$($fa.num)" })"
+        }
+      }
       if ($type -eq 87 -and $json -match '"utype"') {
         # 343 (wire 87) rpcHeroAwake {hid, utype: normal|perfect}: next awake level, paid with the cfg items
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
@@ -2010,6 +2971,618 @@ $script:handler = {
         $resp = '{"success":true,"win":1,"star":3,"chiefBonus":{"coins":' + $addCoins + ',"exp":' + $addExp + '},"chief":' + (H-Chief $st) + ',"chiefLevelUp":' + $chiefUp + ',"updatedHeroes":' + $heroJ + ',"heroExps":' + $heroExpsJ + ',"levelUpHeroes":' + $lvHeroJ + ',"enemyName":"str_' + $lid + '_name","heroes":' + $heroesJ + ',"neiliHeroes":[[],[]],"initLifeBar":' + $barJ + ',"rounds":' + $roundsStr + ',"campaign":' + $camp + ',"campaignRaidsNum":10,"bonus":[{' + $drop + '}],"str_bonus":[],"teaching":[],"combatNum":1,"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         H-Log "pve combat reply zid=$zid lid=$lid raidType=$raid drops: $dropLog chiefLv=$($st.level) heroLv=$($st.heroLevel)"
       }
+      # ---------------- arena (lunjian) / rob / grudge rivals, chat ----------------
+      if ($type -eq 136) {
+        # rpcGetArenaRivals {top10}: the 10 ranked + 9 normal opponents the arena platform shows
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rv = H-RivalsEnsure $st
+        H-Save $st
+        $t10 = @(); $t10j = @()
+        $nor = @(); $norj = @()
+        foreach ($r in $rv) {
+          if ([string]$r.id -like 'RT*') { $t10 += $r; $t10j += (H-RivalJ $r) } else { $nor += $r; $norj += (H-RivalJ $r) }
+        }
+        $resp = '{"success":true,"arena":' + (H-ArenaJ2 $st) + ',"top10":[' + ($t10j -join ',') + '],"rivals":[' + ($norj -join ',') + ']' + $tail
+        H-Log "arena rivals: top10=$($t10.Count) normal=$($nor.Count)"
+      }
+      if ($type -eq 137 -and $json -match '"enemyId"') {
+        # rpcArenaCombat {enemyId, data}: fight the chosen rival, always win, rank/score improve
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eid = [string]$rq.enemyId
+        $rv = H-RivalsEnsure $st
+        $rival = $null
+        foreach ($r in $rv) { if ([string]$r.id -eq $eid) { $rival = $r } }
+        if (-not $rival) { $rival = $rv[0] }
+        # both line-ups, then the shared simulation
+        $bt = @()
+        foreach ($u in (H-DeployUnits $st)) { if ($u) { $bt += $u } }
+        $lvl = 0; if (H-Has $rival 'level') { $lvl = [int]$rival.level }
+        foreach ($u in (H-PvpUnits @([string]$rival.mainHero) $lvl)) { if ($u) { $bt += $u } }
+        if (@($bt | Where-Object { $_.side -eq 2 }).Count -eq 0) { foreach ($u in (H-PvpUnits @('HA002', 'HB113', 'HC208') $lvl)) { if ($u) { $bt += $u } } }
+        $rounds = H-SimBattle $bt
+        $hh = H-BattleHeroes $bt
+        # reward: arena score (silver reputation) + credits; rank climbs toward the beaten rival's
+        $gain = [int](20 + $rng.Next(30))
+        if (H-Has $st 'shengwang') { $st.shengwang = [int64]$st.shengwang + $gain } else { $st | Add-Member -NotePropertyName shengwang -NotePropertyValue $gain -Force }
+        $credits = [int](100 + $rng.Next(200))
+        $st.credits = [int64]$st.credits + $credits
+        $aw = 0; if (H-Has $st 'awn') { $aw = [int]$st.awn }
+        H-Prop $st 'awn' ($aw + 1)
+        $atf = 0; if (H-Has $st 'atf') { $atf = [int]$st.atf }
+        H-Prop $st 'atf' ($atf + 1)
+        $oldRank = 0; if (H-Has $st 'rk') { $oldRank = [int]$st.rk }
+        $newRank = [int]$rival.rank
+        if ($oldRank -eq 0 -or $newRank -lt $oldRank) { H-Prop $st 'rk' $newRank } else { $newRank = $oldRank }
+        # the beaten rival drops below us
+        foreach ($r in $rv) { if ([string]$r.id -eq [string]$rival.id) { H-Prop $r 'rank' ([int]$newRank + 1) } }
+        H-Prop $st 'ar' $rv
+        H-Save $st
+        # The client rebuilds the arena platform from this reply (replaceRival reads top10 + rivals),
+        # so hand both lists back or the view is left with nil slots on return.
+        $rvNow = H-RivalsEnsure $st
+        $t10j2 = @(); $norj2 = @()
+        foreach ($r in $rvNow) {
+          if ([string]$r.id -like 'RT*') { $t10j2 += (H-RivalJ $r) } else { $norj2 += (H-RivalJ $r) }
+        }
+        $resp = '{"success":true,"win":1,"arenaScoreAward":' + $gain + ',"arena":' + (H-ArenaJ2 $st) + ',"top10":[' + ($t10j2 -join ',') + '],"rivals":[' + ($norj2 -join ',') + '],"enemyName":"",' + $hh + ',"rounds":' + $rounds + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":0,"exp":0},"neiliHeroes":[[],[]],"bonus":[{"credits":{"tid":"IM002","count":' + $credits + '}}],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
+        H-Log "arena combat vs $eid ($($rival.mainHero)) win rank $oldRank -> $newRank score+$gain credits+$credits"
+      }
+      if ($type -eq 138) {
+        # rpcGetArenaList {page}: the ranking board (our entry first, then the rivals).
+        # rows carry arenaRank (1-based); the reply's own arenaRank is 1-based too.
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rv = H-RivalsEnsure $st
+        $rk = 0; if (H-Has $st 'rk') { $rk = [int]$st.rk }
+        $sw = 0; if (H-Has $st 'shengwang') { $sw = [int]$st.shengwang }
+        $me = $rk + 1
+        $rows = @()
+        $rows += ('{"arenaRank":' + $me + ',"rank":' + $rk + ',"name":"\u65e0\u540d\u4fa0\u5ba2","mainHero":"' + [string]$st.hero + '","main_hero_awaked":false,"arenaLevel":1,"score":' + $sw + ',"id":"ME","level":' + [int]$st.heroLevel + ',"isSelf":true}')
+        foreach ($r in $rv) { $rows += (H-RivalJ $r) }
+        $resp = '{"success":true,"arenaRank":' + $me + ',"players":[' + ($rows -join ',') + '],"pageCount":1,"currentPage":0,"totalPage":1,"arena":' + (H-ArenaJ2 $st) + $tail
+        H-Log "arena list: $($rows.Count) rows me=$me"
+      }
+      if ($type -eq 139) {
+        # rpcRefreshArenaScore: re-read our score
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $resp = '{"success":true,"arena":' + (H-ArenaJ2 $st) + $tail
+      }
+      if ($type -eq 141) {
+        # rpcGetArenaHistory: our own fight log (kept on the save as af => {list:[...]})
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $list = @(); if (H-Has $st 'af') { $list = @($st.af) }
+        $resp = '{"success":true,"history":[' + (($list | ForEach-Object { $_ }) -join ',') + '],"arena":' + (H-ArenaJ2 $st) + $tail
+      }
+      if ($type -eq 172) {
+        # rpcRegisterLunjianAudience: spectator entry, nothing to do
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $resp = '{"success":true,"arena":' + (H-ArenaJ2 $st) + $tail
+      }
+      if ($type -eq 173) {
+        # rpcViewAranaCombat: replay a fight we already know about (nothing recorded) -> empty report
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $resp = '{"success":false' + $tail
+      }
+      if ($type -eq 174 -or $type -eq 175) {
+        # rpcRedeemDailyRankBonus / rpcRedeemArenaGlobalBonus: hand out credits
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $cr = [int](500 + $rng.Next(500))
+        $st.credits = [int64]$st.credits + $cr
+        H-Save $st
+        $resp = '{"success":true,"arena":' + (H-ArenaJ2 $st) + ',"chief":' + (H-Chief $st) + ',"bonus":[{"credits":{"tid":"IM002","count":' + $cr + '}}]' + $tail
+        H-Log "arena bonus type=$type credits+$cr"
+      }
+      if ($type -eq 76) {
+        # rpcGetRobRivals: the plunder list (uses the same rival pool)
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rv = H-RivalsEnsure $st
+        $out = @()
+        foreach ($r in $rv) { if ([int]$r.rank -gt 10) { $out += (H-RivalJ $r) } }
+        $resp = '{"success":true,"rivals":[' + ($out -join ',') + ']' + $tail
+        H-Log "rob rivals: $(@($out).Count)"
+      }
+      if ($type -eq 77 -and $json -match '"enemyId"') {
+        # rpcRobCombat {enemyId, data}: plunder a rival (win, steal credits)
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eid = [string]$rq.enemyId
+        $rv = H-RivalsEnsure $st
+        $rival = $null
+        foreach ($r in $rv) { if ([string]$r.id -eq $eid) { $rival = $r } }
+        if (-not $rival) { $rival = $rv[$rv.Count - 1] }
+        $bt = @()
+        foreach ($u in (H-DeployUnits $st)) { if ($u) { $bt += $u } }
+        $lvl = 0; if (H-Has $rival 'level') { $lvl = [int]$rival.level }
+        foreach ($u in (H-PvpUnits @([string]$rival.mainHero) $lvl)) { if ($u) { $bt += $u } }
+        if (@($bt | Where-Object { $_.side -eq 2 }).Count -eq 0) { foreach ($u in (H-PvpUnits @('HA002', 'HB113') $lvl)) { if ($u) { $bt += $u } } }
+        $rounds = H-SimBattle $bt
+        $hh = H-BattleHeroes $bt
+        $steal = [int](2000 + $rng.Next(8000))
+        $st.coins = [int64]$st.coins + $steal
+        H-Save $st
+        $resp = '{"success":true,"win":1,' + $hh + ',"rounds":' + $rounds + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":' + $steal + ',"exp":0},"neiliHeroes":[[],[]],"bonus":[{"coins":{"tid":"IM001","count":' + $steal + '}}],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
+        H-Log "rob combat vs $eid ($($rival.mainHero)) win coins+$steal"
+      }
+      if ($type -eq 90) {
+        # rpcGetRivals: the grudge list
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rv = H-RivalsEnsure $st
+        $out = @()
+        foreach ($r in $rv) { if ([int]$r.rank -gt 10) { $out += (H-RivalJ $r) } }
+        $resp = '{"success":true,"rivals":[' + ($out -join ',') + ']' + $tail
+      }
+      if ($type -eq 89 -or $type -eq 102) {
+        # rpcAddRival / rpcRemoveRival: the list is derived from the pool, just acknowledge
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $resp = '{"success":true' + $tail
+      }
+      if ($type -eq 101 -and $json -match '"enemyId"') {
+        # rpcRivalFight {enemyId, data}: settle a grudge
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eid = [string]$rq.enemyId
+        $rv = H-RivalsEnsure $st
+        $rival = $null
+        foreach ($r in $rv) { if ([string]$r.id -eq $eid) { $rival = $r } }
+        if (-not $rival) { $rival = $rv[$rv.Count - 1] }
+        $bt = @()
+        foreach ($u in (H-DeployUnits $st)) { if ($u) { $bt += $u } }
+        $lvl = 0; if (H-Has $rival 'level') { $lvl = [int]$rival.level }
+        foreach ($u in (H-PvpUnits @([string]$rival.mainHero) $lvl)) { if ($u) { $bt += $u } }
+        if (@($bt | Where-Object { $_.side -eq 2 }).Count -eq 0) { foreach ($u in (H-PvpUnits @('HA002', 'HB113') $lvl)) { if ($u) { $bt += $u } } }
+        $rounds = H-SimBattle $bt
+        $hh = H-BattleHeroes $bt
+        $gain = [int](100 + $rng.Next(400))
+        $st.coins = [int64]$st.coins + $gain
+        H-Save $st
+        $resp = '{"success":true,"win":1,' + $hh + ',"rounds":' + $rounds + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":' + $gain + ',"exp":0},"neiliHeroes":[[],[]],"bonus":[{"coins":{"tid":"IM001","count":' + $gain + '}}],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
+        H-Log "rival fight vs $eid win coins+$gain"
+      }
+      if ($type -eq 82) {
+        # rpcChat: single-player, echo the line back as our own message list
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $msg = ''
+        foreach ($k in @('content', 'msg', 'text', 'message')) { if ($rq -and (H-Has $rq $k)) { $msg = [string]$rq.$k } }
+        $chan = 0; if ($rq -and (H-Has $rq 'channel')) { $chan = [int]$rq.channel }
+        $safe = $msg -replace '\\', '\\\\' -replace '"', '\"' -replace "`r", ' ' -replace "`n", ' '
+        $resp = '{"success":true,"messages":[],"msg":{"channel":' + $chan + ',"name":"\u65e0\u540d\u4fa0\u5ba2","content":"' + $safe + '","time":' + $now + '}' + $tail
+        H-Log "chat chan=$chan len=$($msg.Length)"
+      }
+      # ---------------- raid ("fuben huodong") ----------------
+      if ($type -eq 244 -or $type -eq 247) {
+        # 244 rpcRaidEnterSystem / 247 rpcRefreshRaidableHeroList: open the raid system and hand back its model
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        if (-not (H-Has $st 'rleft')) { H-Prop $st 'rleft' 3 }
+        H-Save $st
+        $resp = '{"success":true,"raid":' + (H-RaidJ $st) + ',"raidModel":' + (H-RaidJ $st) + ',"evtmodel":{}' + $tail
+        H-Log "raid enter/refresh curIndex=$(if (H-Has $st 'ridx') { $st.ridx } else { 0 })"
+      }
+      if ($type -eq 246 -and $json -match '"hids"') {
+        # rpcChooseRaidHeroes {hids}: the heroes sent into the raid
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $hs = @(); foreach ($h in @($rq.hids)) { if ($h) { $hs += [string]$h } }
+        H-Prop $st 'rheroes' $hs
+        H-Prop $st 'rslots' $hs
+        H-Save $st
+        $resp = '{"success":true,"raid":' + (H-RaidJ $st) + ',"raidModel":' + (H-RaidJ $st) + ',"chief":' + (H-Chief $st) + $tail
+        H-Log "raid heroes set: $($hs -join ',')"
+      }
+      if ($type -eq 248) {
+        # rpcChooseAssistHero {hid, uid}: pick a helper - single player, just accept
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $resp = '{"success":true,"raid":' + (H-RaidJ $st) + ',"raidModel":' + (H-RaidJ $st) + $tail
+      }
+      if ($type -eq 249 -and $json -match '"slots"') {
+        # rpcSetRaidSlot {uid, hid, slots}: reorder the raid line-up
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $sl = @(); foreach ($h in @($rq.slots)) { if ($h) { $sl += [string]$h } else { $sl += $null } }
+        H-Prop $st 'rslots' $sl
+        H-Save $st
+        $resp = '{"success":true,"raidModel":' + (H-RaidJ $st) + $tail
+        H-Log "raid slots set: $(@($sl | Where-Object { $_ }) -join ',')"
+      }
+      if ($type -eq 245 -or $type -eq 252) {
+        # 245 rpcRaidFight / 252 rpcRaidBossFight: clear the current raid level (always win), advance
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $tid = H-RaidLevelTid $st
+        $lv = [int]$st.heroLevel
+        $bt = @()
+        foreach ($u in (H-RaidUnits $st)) { if ($u) { $bt += $u } }
+        if ($bt.Count -eq 0) { foreach ($u in (H-DeployUnits $st)) { if ($u) { $bt += $u } } }
+        foreach ($u in (H-RaidEnemies $tid $lv)) { if ($u) { $bt += $u } }
+        if (@($bt | Where-Object { $_.side -eq 1 }).Count -eq 0) { foreach ($u in (H-PvpUnits @([string]$st.hero) $lv)) { if ($u) { $bt += $u } } }
+        $rounds = H-SimBattle $bt
+        $hh = H-BattleHeroes $bt
+        # advance the raid index, hand out the level's drops
+        $idx = 0; if (H-Has $st 'ridx') { $idx = [int]$st.ridx }
+        $max = (H-RaidLevels).Count
+        $idx = $idx + 1
+        if ($idx -ge $max) { $idx = $max - 1 }
+        H-Prop $st 'ridx' $idx
+        $nl = 3; if (H-Has $st 'rleft') { $nl = [int]$st.rleft }
+        if ($nl -gt 0) { $nl = $nl - 1 }
+        H-Prop $st 'rleft' $nl
+        $pop = 0; if (H-Has $st 'rpop') { $pop = [int]$st.rpop }
+        H-Prop $st 'rpop' ($pop + 1)
+        $drops = @()
+        $cr = [int](2000 + $rng.Next(6000))
+        $st.coins = [int64]$st.coins + $cr
+        $drops += ('{"coins":{"tid":"IM001","count":' + $cr + '}}')
+        $dc = [int](300 + $rng.Next(700))
+        $st.credits = [int64]$st.credits + $dc
+        $drops += ('{"credits":{"tid":"IM002","count":' + $dc + '}}')
+        # a real drop from the level's cfg table
+        $lc = H-CfgRow 'raid' 'levels'
+        $row = $null; if ($lc) { $row = $lc.($tid) }
+        if ($row -and $row.drops -and @($row.drops).Count -gt 0) {
+          $dl = @($row.drops)[0].list
+          if ($dl -and @($dl).Count -gt 0) {
+            $pick = @($dl)[$rng.Next(@($dl).Count)]
+            if ($pick -and $pick.tid) {
+              $frags = H-Grant $st $pick.tid ([int]$pick.num)
+              foreach ($f in @($frags)) { if ($f) { $drops += ('{' + $f + '}') } }
+            }
+          }
+        }
+        H-Save $st
+        $resp = '{"success":true,"raid":' + (H-RaidJ $st) + ',"drops":[' + ($drops -join ',') + '],"chief":' + (H-Chief $st) + ',' + $hh + ',"rounds":' + $rounds + ',"neiliHeroes":[[],[]]' + $tail
+        H-Log "raid fight type=$type level=$tid win idx->$idx left=$nl drops=$($drops.Count)"
+      }
+      if ($type -eq 250 -and $json -match '"tid"') {
+        # rpcRaidMallExchange {tid}: spend the raid currency on a shop item
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $tid = [string]$rq.tid
+        $ic = H-CfgRow 'items' $tid
+        $frags = @()
+        if ($ic -and $ic.drops -and @($ic.drops).Count -gt 0) {
+          foreach ($d in @($ic.drops)) { if ($d -and $d.tid) { foreach ($f in @(H-Grant $st $d.tid ([int]$d.num))) { if ($f) { $frags += ('{' + $f + '}') } } } }
+        }
+        $st.credits = [int64]$st.credits
+        H-Save $st
+        $resp = '{"success":true,"raidModel":' + (H-RaidJ $st) + ',"chief":' + (H-Chief $st) + ',"bonuses":[' + ($frags -join ',') + ']' + $tail
+        H-Log "raid mall exchange tid=$tid drops=$($frags.Count)"
+      }
+      if ($type -eq 251 -and $json -match '"tid"') {
+        # rpcUseRaidItem {tid}: use a raid consumable
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $tid = [string]$rq.tid
+        $left = H-BagGet $st.items $tid
+        if ($left -lt 1) {
+          $resp = '{"success":false' + $tail
+          H-Log "raid item $tid refused: none left"
+        } else {
+          H-BagSet $st.items $tid ($left - 1)
+          $pop = 0; if (H-Has $st 'rpop') { $pop = [int]$st.rpop }
+          H-Prop $st 'rpop' ($pop + 2)
+          H-Save $st
+          $itJ = 'null'; $nl2 = H-BagGet $st.items $tid
+          if ($nl2 -gt 0) { $itJ = '{"tid":"' + $tid + '","count":' + $nl2 + '}' }
+          $resp = '{"success":true,"raid":' + (H-RaidJ $st) + ',"item":' + $itJ + ',"eventMultiple":1' + $tail
+          H-Log "raid item $tid used, left=$nl2"
+        }
+      }
+      if ($type -eq 241) {
+        # rpcRaidAssistInTheFight: "zhuzhen" - help another guild's raid for friendship points
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $fp = 0; if (H-Has $st 'rfp') { $fp = [int]$st.rfp }
+        H-Prop $st 'rfp' ($fp + 50)
+        H-Save $st
+        $resp = '{"success":true,"raidModel":' + (H-RaidJ $st) + ',"raid":' + (H-RaidJ $st) + ',"friendshipPoint":' + ($fp + 50) + ',"bonuses":[],"item":null,"eventMultiple":1' + $tail
+        H-Log "raid assist: friendship -> $($fp + 50)"
+      }
+      if ($type -eq 291 -and $json -match '"eid"') {
+        # (placeholder guard - 291 is equip tp, handled above)
+      }
+      # ---------------- summit ("dianfeng zhengba") ----------------
+      if ($type -eq 303) {
+        # rpcSummitUpload: enter the summit with the current line-up; returns the whole summit model
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $jn = 0; if (H-Has $st 'sjn') { $jn = [int]$st.sjn }
+        H-Prop $st 'sjn' ($jn + 1)
+        H-Save $st
+        # summitTopTen feeds the "top ten" highlight (entries are [key, ...] tuples with key 'u:<uid>_z:<zone>')
+        $rp = 0; if (H-Has $st 'srp') { $rp = [int]$st.srp }
+        $t10 = @()
+        $t10 += ('["u:ME_z:1",' + $rp + ',"\u65e0\u540d\u4fa0\u5ba2",' + [int]$st.heroLevel + ']')
+        $rv = H-RivalsEnsure $st
+        $k = 2
+        foreach ($r in $rv) { if ($k -gt 10) { break }; $t10 += ('["u:' + $r.id + '_z:1",' + [int]([Math]::Max(10, $rp - $k * 7)) + ',"' + $r.name + '",' + [int]$r.level + ']'); $k++ }
+        $resp = '{"success":true,"summit":' + (H-SummitJ $st) + ',"summitTopTen":[' + ($t10 -join ',') + '],"zhuwei":{"slots":[null,null,null],"positions":[],"saved_slots":[]},"heroes":{},"lastTopTen":[]' + $tail
+        H-Log "summit upload join=$($jn + 1) top10=$($t10.Count)"
+      }
+      if ($type -eq 304) {
+        # rpcSummitCombat: fight a summit opponent, always win, gain rank + att points
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $lv = [int]$st.heroLevel
+        $bt = @()
+        foreach ($u in (H-DeployUnits $st)) { if ($u) { $bt += $u } }
+        $pool = @($HeroTids | Where-Object { ([string]$_) -ne [string]$st.hero })
+        if ($pool.Count -eq 0) { $pool = @('HA002','HB113','HC208') }
+        $en = @()
+        while ($en.Count -lt 3 -and $pool.Count -gt 0) { $t = [string]$pool[$rng.Next($pool.Count)]; if ($en -notcontains $t) { $en += $t } }
+        foreach ($u in (H-PvpUnits $en $lv)) { if ($u) { $bt += $u } }
+        $rounds = H-SimBattle $bt
+        $hh = H-BattleHeroes $bt
+        $rp = 0; if (H-Has $st 'srp') { $rp = [int]$st.srp }
+        $gain = [int](30 + $rng.Next(50))
+        H-Prop $st 'srp' ($rp + $gain)
+        $ap = 0; if (H-Has $st 'sap') { $ap = [int]$st.sap }
+        H-Prop $st 'sap' ($ap + 1)
+        $cn = 0; if (H-Has $st 'scn') { $cn = [int]$st.scn }
+        H-Prop $st 'scn' ($cn + 1)
+        $cr = [int](500 + $rng.Next(1000))
+        $st.credits = [int64]$st.credits + $cr
+        H-Save $st
+        # me.* is merged into md.summit by the client: rank(Points) / ap / combatNum / winNum must all be there
+        $cnNew = $cn + 1
+        $meJ = '{"rank":' + ($rp + $gain) + ',"ap":' + ($ap + 1) + ',"combatNum":' + $cnNew + ',"winNum":' + $cnNew + '}'
+        $resp = '{"success":true,"win":1,"summit":' + (H-SummitJ $st) + ',"me":' + $meJ + ',"joinNum":' + [int]$st.sjn + ',' + $hh + ',"rounds":' + $rounds + ',"chief":' + (H-Chief $st) + ',"neiliHeroes":[[],[]]' + $tail
+        H-Log "summit combat win rankPoints $rp -> $($rp + $gain) combatNum=$cnNew"
+      }
+      if ($type -eq 309 -or $type -eq 311 -or $type -eq 310) {
+        # rpcSummitScore / rpcSummitRank / rpcGetSummitCombatReplay: the top-ten board
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rp = 0; if (H-Has $st 'srp') { $rp = [int]$st.srp }
+        $rows = @()
+        $rows += ('{"rank":1,"id":"ME","name":"\u65e0\u540d\u4fa0\u5ba2","rankPoints":' + $rp + ',"isSelf":true,"mainHero":"' + [string]$st.hero + '","level":' + [int]$st.heroLevel + '}')
+        $rv = H-RivalsEnsure $st
+        $i = 2
+        foreach ($r in $rv) {
+          if ($i -gt 10) { break }
+          $rows += ('{"rank":' + $i + ',"id":"' + $r.id + '","name":"' + $r.name + '","rankPoints":' + [int]([Math]::Max(10, $rp - ($i * 7))) + ',"isSelf":false,"mainHero":"' + $r.mainHero + '","level":' + [int]$r.level + '}')
+          $i++
+        }
+        $resp = '{"success":true,"topTen":[' + ($rows -join ',') + '],"summit":' + (H-SummitJ $st) + ',"rank":1,"rankPoints":' + $rp + ',"replay":[]' + $tail
+        H-Log "summit board type=$type rows=$($rows.Count)"
+      }
+      if ($type -eq 312) {
+        # rpcRedeemSummitBonus: hand out the summit reward
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $cr = [int](2000 + $rng.Next(3000))
+        $st.credits = [int64]$st.credits + $cr
+        H-Save $st
+        $resp = '{"success":true,"summit":' + (H-SummitJ $st) + ',"chief":' + (H-Chief $st) + ',"item":{"tid":"IM002","count":' + $cr + '},"lastBonusSummitId":1,"lastNewbieBonusSummitId":1,"lastTop10":true' + $tail
+        H-Log "summit bonus credits+$cr"
+      }
+      if ($type -eq 313) {
+        # rpcRefreshSummitStore: the summit shop rolls
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $resp = '{"success":true,"storeItemRecord":{},"credits":' + [int64]$st.credits + ',"eventRecord":{},"summit":' + (H-SummitJ $st) + $tail
+      }
+      if ($type -eq 301 -and $json -match '"tid"') {
+        # rpcBuySummitItem {tid}: buy from the summit shop
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $tid = [string]$rq.tid
+        $ic = H-CfgRow 'items' $tid
+        $frags = @()
+        if ($ic -and $ic.drops) { foreach ($d in @($ic.drops)) { if ($d -and $d.tid) { foreach ($f in @(H-Grant $st $d.tid ([int]$d.num))) { if ($f) { $frags += ('{' + $f + '}') } } } } }
+        H-Save $st
+        $resp = '{"success":true,"items":{},"gems":{},"summitRecord":{},"summit":' + (H-SummitJ $st) + ',"chief":' + (H-Chief $st) + ',"bonuses":[' + ($frags -join ',') + ']' + $tail
+        H-Log "summit shop buy tid=$tid drops=$($frags.Count)"
+      }
+      if ($type -ge 292 -and $type -le 300) {
+        # summit line-up editing (wear/take-off equip+skill, formation, koujue, slots, book):
+        # the summit uses a snapshot of our own line-up, so acknowledge and hand the model back
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $resp = '{"success":true,"summit":' + (H-SummitJ $st) + ',"totalValue":0,"oldTotalValue":0,"old":{},"hero_skills":{},"zhuwei":{"slots":[],"positions":[],"saved_slots":[]},"koujueSlots":{}' + $tail
+        H-Log "summit lineup edit type=$type"
+      }
+      if ($type -ge 302 -and $type -le 308 -and $type -ne 303 -and $type -ne 304 -and $type -ne 305 -and $type -ne 306 -and $type -ne 307 -and $type -ne 308) {
+        # (covered by the general summit handler below)
+      }
+      if ($type -eq 302 -or ($type -ge 305 -and $type -le 308) -or $type -eq 314 -or $type -eq 315) {
+        # summit zhuwei / saved-slot / swap helpers: single player, acknowledge with the model
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $resp = '{"success":true,"summit":' + (H-SummitJ $st) + ',"zhuwei":{"slots":[],"positions":[],"saved_slots":[]},"heroes":{},"saved_slots":[]' + $tail
+        H-Log "summit helper type=$type"
+      }
+      # ---------------- book store ("menpai miji") ----------------
+      if ($type -eq 276) {
+        # rpcShowBook: the list of books we can show
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $resp = '{"success":true,"bookStore":' + (H-BookStoreJ $st) + $tail
+      }
+      if ($type -eq 266 -or $type -eq 267 -or $type -eq 268 -or $type -eq 269 -or $type -eq 270 -or $type -eq 271 -or $type -eq 272 -or $type -eq 273 -or $type -eq 274 -or $type -eq 275 -or $type -eq 277 -or $type -eq 278 -or $type -eq 279 -or $type -eq 280 -or $type -eq 281) {
+        # book create / use / upgrade / page edit / show rewards: single player, acknowledge with the model
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $resp = '{"success":true,"bookStore":' + (H-BookStoreJ $st) + ',"book":{},"books":{},"page":{},"list":[]' + $tail
+        H-Log "book op type=$type"
+      }
+      # ---------------- koujue ("koushu jue") slots ----------------
+      if ($type -eq 198 -and $json -match '"kid"') {
+        # rpcSetKoujueSlot {kid, hid, slot}: put a koujue into a hero's slot
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $kid = [string]$rq.kid
+        $hid = ''; if (H-Has $rq 'hid') { $hid = [string]$rq.hid }
+        if (-not $hid) { $hid = [string]$st.hero }
+        $slot = 0; if (H-Has $rq 'slot') { $slot = [int]$rq.slot }
+        if ((H-BagGet $st.koujues $kid) -le 0) { H-BagSet $st.koujues $kid 1 }
+        # ksj: hero tid -> array of koujue tids per slot
+        $ksj = @{}
+        if (H-Has $st 'ksj') { foreach ($p in $st.ksj.PSObject.Properties) { $ksj[[string]$p.Name] = @($p.Value) } }
+        if (-not $ksj.ContainsKey($hid)) { $ksj[$hid] = @($null, $null, $null) }
+        $arr = @($ksj[$hid]); while ($arr.Count -lt 3) { $arr += $null }
+        if ($slot -lt 0 -or $slot -gt 2) { $slot = 0 }
+        $arr[$slot] = $kid
+        $ksj[$hid] = $arr
+        $obj = [pscustomobject]@{}
+        foreach ($k in $ksj.Keys) { $obj | Add-Member -NotePropertyName $k -NotePropertyValue $ksj[$k] -Force }
+        H-Prop $st 'ksj' $obj
+        H-Save $st
+        $slJ = @(); foreach ($x in $arr) { if ($x) { $slJ += ('"' + [string]$x + '"') } else { $slJ += 'null' } }
+        $resp = '{"success":true,"hero":' + (H-HeroAny $st $hid) + ',"koujueSlots":[' + ($slJ -join ',') + '],"koujue":' + (H-KoujueJ $kid) + $tail
+        H-Log "koujue set hid=$hid slot=$slot kid=$kid"
+      }
+      if ($type -eq 197) {
+        # rpcRemoveKoujueSlot {hid, slot}: take a koujue back off
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $hid = ''; if (H-Has $rq 'hid') { $hid = [string]$rq.hid }
+        if (-not $hid) { $hid = [string]$st.hero }
+        $slot = 0; if (H-Has $rq 'slot') { $slot = [int]$rq.slot }
+        $removed = ''
+        $ksj = @{}
+        if (H-Has $st 'ksj') { foreach ($p in $st.ksj.PSObject.Properties) { $ksj[[string]$p.Name] = @($p.Value) } }
+        if ($ksj.ContainsKey($hid)) {
+          $arr = @($ksj[$hid]); while ($arr.Count -lt 3) { $arr += $null }
+          if ($slot -ge 0 -and $slot -le 2) { $removed = [string]$arr[$slot]; $arr[$slot] = $null }
+          $ksj[$hid] = $arr
+          $obj = [pscustomobject]@{}
+          foreach ($k in $ksj.Keys) { $obj | Add-Member -NotePropertyName $k -NotePropertyValue $ksj[$k] -Force }
+          H-Prop $st 'ksj' $obj
+        }
+        H-Save $st
+        $slJ = @(); $arr2 = @($ksj[$hid]); foreach ($x in $arr2) { if ($x -and $x -ne '') { $slJ += ('"' + [string]$x + '"') } else { $slJ += 'null' } }
+        if ($slJ.Count -eq 0) { $slJ = @('null', 'null', 'null') }
+        $rj = '""'; if ($removed) { $rj = '"' + $removed + '"' }
+        $resp = '{"success":true,"removedKid":' + $rj + ',"hero":' + (H-HeroAny $st $hid) + ',"koujueSlots":[' + ($slJ -join ',') + '],"eventsRecord":{},"chief":' + (H-Chief $st) + $tail
+        H-Log "koujue remove hid=$hid slot=$slot removed=$removed"
+      }
+      if ($type -eq 199 -and $json -match '"kid"') {
+        # rpcUpgradeKoujue {kid, consumes}: eat duplicate koujue to level it up
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $kid = [string]$rq.kid
+        $lv = 1
+        if (H-Has $st 'kjl') { if (H-Has $st.kjl $kid) { $lv = [int]$st.kjl.$kid } }
+        $cons = @(); if (H-Has $rq 'consumes') { foreach ($c in @($rq.consumes)) { if ($c) { $cons += [string]$c } } }
+        $lv = $lv + [Math]::Max(1, $cons.Count)
+        if (-not (H-Has $st 'kjl')) { H-Prop $st 'kjl' ([pscustomobject]@{}) }
+        H-Prop $st.kjl $kid $lv
+        H-Save $st
+        $c = H-CfgRow 'koujue' $kid
+        $ben = '{}'
+        if ($c -and $c.attr -and $c.levels) {
+          $lvls = @($c.levels)
+          $idx = [Math]::Min($lv - 1, $lvls.Count - 1)
+          if ($idx -ge 0) { $ben = '{"' + $c.attr + '":' + [double]$lvls[$idx].minValue + '}' }
+        }
+        $resp = '{"success":true,"koujue":{"id":"' + $kid + '","tid":"' + $kid + '","level":' + $lv + ',"benefit":' + $ben + '},"hero":' + (H-HeroAny $st ([string]$st.hero)) + ',"chief":' + (H-Chief $st) + $tail
+        H-Log "koujue upgrade kid=$kid -> level $lv"
+      }
+      if ($type -eq 200 -and $json -match '"kid"') {
+        # rpcCastKoujue {kid}: re-roll a koujue into a new one
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $kid = [string]$rq.kid
+        $ids = @()
+        try {
+          foreach ($line in [System.IO.File]::ReadLines((Join-Path $rootDir 'decomp\cfg\koujue.txt'))) {
+            $ti = $line.IndexOf("`t"); if ($ti -le 0) { continue }
+            $k = $line.Substring(0, $ti); if ($k -match '^kj') { $ids += $k }
+          }
+        } catch {}
+        $newKid = $kid
+        if ($ids.Count -gt 0) { $newKid = [string]$ids[$rng.Next($ids.Count)] }
+        H-BagSet $st.koujues $kid ((H-BagGet $st.koujues $kid) - 1)
+        H-BagSet $st.koujues $newKid ((H-BagGet $st.koujues $newKid) + 1)
+        H-Save $st
+        $resp = '{"success":true,"koujue":' + (H-KoujueJ $newKid) + ',"items":{' + (H-ItemRef $st $newKid) + '},"hero":' + (H-HeroAny $st ([string]$st.hero)) + ',"chief":' + (H-Chief $st) + $tail
+        H-Log "koujue cast $kid -> $newKid"
+      }
+      if ($type -eq 337 -or $type -eq 81) {
+        # rpcRaidUseDope (wire 337 -> low byte 81): use an exp/drop boosting item on the raid.
+        # Reply carries item[ID522] (the new count, or null when used up) plus the raid model.
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $tid = 'ID522'
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        if (H-Has $rq 'tid') { $tid = [string]$rq.tid }
+        $left = H-BagGet $st.items $tid
+        if ($left -lt 1) {
+          $resp = '{"success":false' + $tail
+          H-Log "raid dope $tid refused: none left"
+        } else {
+          H-BagSet $st.items $tid ($left - 1)
+          $newLeft = $left - 1
+          # using a dope marks the raid as boosted (raid.doping)
+          H-Prop $st 'rdope' 1
+          H-Save $st
+          $itJ = 'null'; if ($newLeft -gt 0) { $itJ = '{"tid":"' + $tid + '","count":' + $newLeft + '}' }
+          $resp = '{"success":true,"item":{"' + $tid + '":' + $itJ + '},"raid":' + (H-RaidJ $st) + $tail
+          H-Log "raid dope $tid used, left=$newLeft"
+        }
+      }
+      # ---------------- assistant: daily quests / achievements ----------------
+      if ($type -eq 216) {
+        # rpcGetAchievements: the achievement list shown by the assistant panel
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $ach = @()
+        $ids = @()
+        try {
+          foreach ($line in [System.IO.File]::ReadLines((Join-Path $rootDir 'decomp\cfg\quests.txt'))) {
+            $ti = $line.IndexOf("`t"); if ($ti -le 0) { continue }
+            $k = $line.Substring(0, $ti)
+            if ($k -match '^Q\d{4}$') { $ids += $k }
+            if ($ids.Count -ge 20) { break }
+          }
+        } catch {}
+        $i = 0
+        foreach ($qid in $ids) {
+          $ach += ('{"tid":"' + $qid + '","id":"' + $qid + '","finished":false,"got":false,"progress":0,"total":1}')
+          $i++
+        }
+        $resp = '{"success":true,"achievements":[' + ($ach -join ',') + '],"worshipers":[],"record":{}' + $tail
+        H-Log "achievements: $($ach.Count) rows"
+      }
+      if ($type -eq 156) {
+        # rpcCollectDailyQuestBonus {tid}: claim a daily quest reward
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $cr = [int](100 + $rng.Next(400))
+        $st.credits = [int64]$st.credits + $cr
+        H-Save $st
+        $resp = '{"success":true,"allBonuses":[{"credits":{"tid":"IM002","count":' + $cr + '}}],"quests":' + (H-QuestsJ $st $true) + ',"dailyQuests":' + (H-DailyQuestsJ $st $true) + ',"chief":' + (H-Chief $st) + $tail
+        H-Log "daily quest bonus credits+$cr"
+      }
+      if ($type -eq 160 -or $type -eq 254) {
+        # rpcRefreshDailyQuests / rpcSynchronizeDailyQuests: hand the quest lists back
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $resp = '{"success":true,"quests":' + (H-QuestsJ $st $false) + ',"dailyQuests":' + (H-DailyQuestsJ $st $false) + ',"questCounters":{},"dailyQuestCounters":{},"record":{},"chief":' + (H-Chief $st) + $tail
+        H-Log "daily quests type=$type"
+      }
       if ($type -eq 55 -and $json -match '"slots"') {
         # set deployed slots: the client sends its whole slots array
         $st = H-Load
@@ -2098,6 +3671,8 @@ $script:handler = {
     }
   } catch {
     H-Log "CLOSE $($_.Exception.Message)"
+    try { H-Log "CTX type=$type json=$json" } catch {}
+    try { H-Log "STACK`n$($_.ScriptStackTrace)" } catch {}
   }
   try { $sock.Close() } catch {}
 }

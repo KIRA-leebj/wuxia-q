@@ -27,3 +27,7 @@
 /dist/
 # saved copy of a third-party web page (the URL is in the docs)
 /notes/web/
+# portable git used only on this machine
+/tools/PortableGit/
+# scratch backups
+*.bak

@@ -9,9 +9,18 @@ param(
 # Game test helper: tap (press-hold 120 ms), wait, screenshot the game display, print new Lua errors
 # and the new server log lines. Finds the game's logical display (input) and physical display (screencap)
 # on every call because MuMu renumbers them on each restart.
-$root = "C:\Users\leebj\Documents\Claude\wuxia-q"
+$root = Split-Path -Parent $PSScriptRoot
 $adb = "C:\Program Files\Netease\MuMu\nx_main\adb.exe"
-$dev = "127.0.0.1:16480"
+# MuMu adb port: ask mumu-cli for the running instance, fall back to the classic default.
+$dev = "127.0.0.1:16416"
+$mumuCli = "C:\Program Files\Netease\MuMu\nx_main\mumu-cli.exe"
+if (Test-Path $mumuCli) {
+  try {
+    $mi = (& $mumuCli info --vmindex all 2>$null | Out-String) | ConvertFrom-Json
+    $running = @($mi.PSObject.Properties | Where-Object { $_.Value.is_android_started -and $_.Value.adb_port })
+    if ($running.Count -gt 0) { $dev = "127.0.0.1:$($running[0].Value.adb_port)" }
+  } catch {}
+}
 $disp = 0; $cur = 0
 foreach ($ln in (& $adb -s $dev shell "dumpsys activity activities")) {
   if ($ln -match 'Display #(\d+)') { $cur = [int]$Matches[1] }
