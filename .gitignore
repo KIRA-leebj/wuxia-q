@@ -31,3 +31,5 @@
 /tools/PortableGit/
 # scratch backups
 *.bak
+# original third-party APKs kept locally
+/apk/
