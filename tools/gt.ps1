@@ -2,7 +2,9 @@ param(
   [string]$Tap = '',        # "x,y" or "x,y;x,y" in SCREENSHOT space (2000x1125 as shown by the image viewer)
   [double]$Wait = 2.5,      # seconds to wait after the taps
   [string]$Shot = 'cur',    # screenshot name -> notes\<name>.png ('' = no screenshot)
-  [int]$LogLines = 6        # how many new server log lines to print
+  [int]$LogLines = 6,       # how many new server log lines to print
+  [int]$Hold = 120,         # press duration in ms (long-press: 1200)
+  [int]$LogWidth = 330
 )
 # Game test helper: tap (press-hold 120 ms), wait, screenshot the game display, print new Lua errors
 # and the new server log lines. Finds the game's logical display (input) and physical display (screencap)
@@ -23,7 +25,7 @@ if ($Tap) {
   foreach ($p in $Tap.Split(';')) {
     $xy = $p.Split(',')
     $x = [int]([double]$xy[0] * $k); $y = [int]([double]$xy[1] * $k)
-    & $adb -s $dev shell "input -d $disp swipe $x $y $x $y 120"
+    & $adb -s $dev shell "input -d $disp swipe $x $y $x $y $Hold"
     Start-Sleep -Milliseconds 900
   }
 }
@@ -58,5 +60,5 @@ if (Test-Path $logFile) {
   $sr = New-Object IO.StreamReader($fs)
   $new = $sr.ReadToEnd(); $sr.Close()
   $lines = @($new -split "`r?`n" | Where-Object { $_ })
-  $lines | Select-Object -Last $LogLines | ForEach-Object { $_.Substring(0, [Math]::Min(330, $_.Length)) }
+  $lines | Select-Object -Last $LogLines | ForEach-Object { $_.Substring(0, [Math]::Min($LogWidth, $_.Length)) }
 }

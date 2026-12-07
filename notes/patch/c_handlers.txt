@@ -1,0 +1,392 @@
+      # ---------------- equipment forge: recast / clear / zhulian / tp / gems ----------------
+      if ($type -eq 71 -and $json -match '"eid"' -and $json -notmatch '"heroId"') {
+        # rpcCastEquip {eid}: re-roll base and growth inside the cfg range (best of two rolls); costs one
+        # ID003 and round(value / 5) coins, both taken off by the client from the reply numbers
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eq = H-EquipFind $st ([string]$rq.eid)
+        $c = $null; $cost = 0
+        if ($eq) { $c = H-CfgRow 'equips' $eq.tid; $cost = [int][Math]::Round((H-EquipVal $eq) / 5.0, [MidpointRounding]::AwayFromZero) }
+        if (-not $eq -or -not $c -or -not $c.mainAttr -or -not $c.mainAttr.type -or (H-BagGet $st.items 'ID003') -lt 1 -or [int64]$st.coins -lt $cost) {
+          $resp = '{"success":false' + $tail
+          H-Log "equip cast eid=$($rq.eid) refused"
+        } else {
+          $ma = $c.mainAttr
+          $r1 = [Math]::Max($rng.NextDouble(), $rng.NextDouble()); $r2 = [Math]::Max($rng.NextDouble(), $rng.NextDouble())
+          H-Prop $eq 'attr' ([int][Math]::Round([double]$ma.initMin + ([double]$ma.initMax - [double]$ma.initMin) * $r1))
+          H-Prop $eq 'grow' ([Math]::Round([double]$ma.upgradeMin + ([double]$ma.upgradeMax - [double]$ma.upgradeMin) * $r2, 2))
+          H-Prop $eq 'mt' ([string]$ma.type)
+          if (-not $eq.ben) { H-Prop $eq 'ben' (H-J $c.benefit) }
+          $st.coins = [int64]$st.coins - $cost
+          H-BagSet $st.items 'ID003' ((H-BagGet $st.items 'ID003') - 1)
+          H-Save $st
+          $extra = ''
+          if ($eq.hid) { $hj = H-HeroAny $st ([string]$eq.hid); if ($hj) { $extra = ',"hero":' + $hj } }
+          $resp = '{"success":true,"coins":' + $cost + ',"itemTid":"ID003","itemNum":1,"equip":' + (H-Equip $eq) + $extra + $tail
+          H-Log "equip cast eid=$($eq.id) -> base=$($eq.attr) grow=$($eq.grow) cost=$cost"
+        }
+      }
+      if ($type -eq 146 -and $json -match '"eid"') {
+        # 402 (wire 146) rpcOneKeyClearEquip {eid}: enhancement level back to 1
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eq = H-EquipFind $st ([string]$rq.eid)
+        if (-not $eq) {
+          $resp = '{"success":false,"reason":"str_max_level"' + $tail
+        } else {
+          H-Prop $eq 'lv' 1
+          H-Save $st
+          $extra = ''
+          if ($eq.hid) { $hj = H-HeroAny $st ([string]$eq.hid); if ($hj) { $extra = ',"hero":' + $hj + ',"heroes":[' + $hj + ']' } }
+          $resp = '{"success":true,"equip":' + (H-Equip $eq) + $extra + $tail
+          H-Log "equip clear eid=$($eq.id) -> level 1"
+        }
+      }
+      if ($type -eq 228 -and $json -match '"pos"') {
+        # rpcUnlockZhulianPos {eid, pos (0-based)}: open a zhulian seat for credits (cfg cost<pos>)
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eq = H-EquipFind $st ([string]$rq.eid); $pos = [int]$rq.pos
+        if ($eq -and $pos -ge 0 -and $pos -le 2) {
+          $sw = H-EquipSw $eq
+          $sw[$pos].lock = $false
+          H-Prop $eq 'sw' $sw
+          $cost = 0; $zc = H-CfgRow 'zhulian' 'cost'
+          if ($zc -and $zc.('cost' + $pos)) { $ec = H-CfgRow 'equips' $eq.tid; if ($ec -and $ec.grade) { $cost = [int]$zc.('cost' + $pos).([string]$ec.grade) } }
+          $st.credits = [Math]::Max(0, [int]$st.credits - $cost)
+          H-Save $st
+          H-Log "zhulian unlock eid=$($eq.id) pos=$pos cost=$cost credits"
+        }
+        $ej = '{}'; if ($eq) { $ej = H-Equip $eq }
+        $resp = '{"success":true,"chief":{"credits":' + [int]$st.credits + '},"equips":' + $ej + $tail
+      }
+      if ($type -eq 229 -and $json -match '"opType"') {
+        # rpcZhulianEquipment {opType: zhulian|gulian, eid, pos (0-based), prop: item tid}
+        #   zhulian + normal stone: new prop (weighted from the stone's cfg drops), new linked equip, both numbers
+        #   zhulian + ID068 / ID773 / ID774: new linked equip only;  zhulian + ID078: new connect ratio only
+        #   gulian (ID003): new active number only
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eq = H-EquipFind $st ([string]$rq.eid); $pos = [int]$rq.pos; $prop = [string]$rq.prop; $op = [string]$rq.opType
+        $props = H-Big 'zhulian' 'props'
+        if (-not $eq -or $pos -lt 0 -or $pos -gt 2 -or -not $props -or -not $prop -or (H-BagGet $st.items $prop) -lt 1) {
+          $resp = '{"success":false' + $tail
+          H-Log "zhulian eid=$($rq.eid) pos=$pos prop=$prop refused"
+        } else {
+          $sw = H-EquipSw $eq; $s = $sw[$pos]
+          $newEq = {
+            $pool = @(H-Big 'zhulian' 'suits' | Where-Object { $_ -and [string]$_.tid -ne [string]$eq.tid })
+            if ($pool.Count -eq 0) { return '' }
+            $tot = 0; foreach ($p in $pool) { $tot += [Math]::Max(1, [int]$p.weight) }
+            $k = $rng.Next([Math]::Max(1, $tot))
+            foreach ($p in $pool) { $k -= [Math]::Max(1, [int]$p.weight); if ($k -lt 0) { return [string]$p.tid } }
+            return [string]$pool[0].tid
+          }
+          $rollC = { param($pc) return [Math]::Round([double]$pc.connectMin + ([double]$pc.connectMax - [double]$pc.connectMin) * $rng.NextDouble(), 3) }
+          $rollA = { param($pc) return [Math]::Round([double]$pc.activeMin + ([double]$pc.activeMax - [double]$pc.activeMin) * $rng.NextDouble()) }
+          if ($op -eq 'gulian') {
+            $pc = $null; if ($s.zid) { $pc = $props.([string]$s.zid) }
+            if ($pc) { $s.ab = & $rollA $pc }
+          } elseif (@('ID068', 'ID773', 'ID774') -contains $prop) {
+            if ($s.zid) { $s.eid = & $newEq }
+          } elseif ($prop -eq 'ID078') {
+            $pc = $null; if ($s.zid) { $pc = $props.([string]$s.zid) }
+            if ($pc) { $s.cb = & $rollC $pc }
+          } else {
+            $zid = ''
+            $ic = H-CfgRow 'items' $prop
+            $dr = @(); if ($ic -and $ic.drops) { $dr = @($ic.drops | Where-Object { $_ -and $props.([string]$_.tid) }) }
+            if ($dr.Count -gt 0) {
+              $tot = 0; foreach ($p in $dr) { $tot += [Math]::Max(1, [int]$p.weight) }
+              $k = $rng.Next([Math]::Max(1, $tot)); $zid = [string]$dr[0].tid
+              foreach ($p in $dr) { $k -= [Math]::Max(1, [int]$p.weight); if ($k -lt 0) { $zid = [string]$p.tid; break } }
+            } else {
+              $all = @($props.PSObject.Properties.Name); $zid = [string]$all[$rng.Next($all.Count)]
+            }
+            $pc = $props.$zid
+            $s.zid = $zid; $s.eid = & $newEq; $s.cb = & $rollC $pc; $s.ab = & $rollA $pc
+          }
+          $s.lock = $false
+          H-Prop $eq 'sw' $sw
+          H-BagSet $st.items $prop ((H-BagGet $st.items $prop) - 1)
+          H-Save $st
+          $resp = '{"success":true,"item":{' + (H-ItemRef $st $prop) + '},"equips":' + (H-Equip $eq) + $tail
+          H-Log "zhulian $op eid=$($eq.id) pos=$pos prop=$prop -> zid=$($s.zid) link=$($s.eid) cb=$($s.cb) ab=$($s.ab)"
+        }
+      }
+      if ($type -eq 7 -and $json -match '"oriId"') {
+        # 263 (wire 7) rpcPassZhulian {oriId: donor, tarId}: the donor's three seats move to the target, costs one ID181
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $ori = H-EquipFind $st ([string]$rq.oriId); $tar = H-EquipFind $st ([string]$rq.tarId)
+        if (-not $ori -or -not $tar -or (H-BagGet $st.items 'ID181') -lt 1) {
+          $resp = '{"success":false' + $tail
+          H-Log "zhulian pass $($rq.oriId) -> $($rq.tarId) refused"
+        } else {
+          H-Prop $tar 'sw' (H-EquipSw $ori)
+          H-Prop $ori 'sw' @(1..3 | ForEach-Object { [pscustomobject]@{ lock = $false; eid = ''; zid = ''; cb = 0; ab = 0 } })
+          H-BagSet $st.items 'ID181' ((H-BagGet $st.items 'ID181') - 1)
+          H-Save $st
+          $extra = ''
+          if ($tar.hid) { $hj = H-HeroAny $st ([string]$tar.hid); if ($hj) { $extra += ',"tarHero":' + $hj } }
+          if ($ori.hid) { $hj = H-HeroAny $st ([string]$ori.hid); if ($hj) { $extra += ',"oriHero":' + $hj } }
+          $resp = '{"success":true,"tarEquip":' + (H-Equip $tar) + ',"oriEquip":' + (H-Equip $ori) + $extra + ',"item":{' + (H-ItemRef $st 'ID181') + '}' + $tail
+          H-Log "zhulian pass $($ori.id) -> $($tar.id)"
+        }
+      }
+      if ($type -eq 35 -and $json -match '"eid"') {
+        # 291 (wire 35) rpcTpEquip {eid}: next tp level (max 20), always succeeds; the materials (cfg equipsup,
+        # by target level and grade letter) are taken off by the client itself
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eq = H-EquipFind $st ([string]$rq.eid)
+        $fail = ''
+        if (-not $eq -or -not $eq.mt) { $fail = 'str_max_level' }
+        elseif ((H-EquipTp $eq) -ge 20) { $fail = 'str_max_level' }
+        $need = @()
+        if (-not $fail) {
+          $ec = H-CfgRow 'equips' $eq.tid
+          $letter = 'A'; if ($ec -and $ec.grade) { $letter = @('D', 'D', 'C', 'B', 'A')[[Math]::Max(0, [Math]::Min(4, [int]$ec.grade))] }
+          $up = H-CfgRow 'equipsup' ([string]((H-EquipTp $eq) + 1))
+          if ($up -and $up.$letter) { $need = @($up.$letter) }
+          foreach ($n in $need) { if ($n -and $n.tid -and (H-BagGet $st.items $n.tid) -lt [int]$n.num) { $fail = 'str_item_not_enough' } }
+        }
+        if ($fail) {
+          $resp = '{"success":false,"reason":"' + $fail + '"' + $tail
+          H-Log "equip tp eid=$($rq.eid) refused: $fail"
+        } else {
+          foreach ($n in $need) { if ($n -and $n.tid) { H-BagSet $st.items $n.tid ((H-BagGet $st.items $n.tid) - [int]$n.num) } }
+          H-Prop $eq 'tp' ((H-EquipTp $eq) + 1)
+          H-Save $st
+          $extra = ''
+          if ($eq.hid) { $hj = H-HeroAny $st ([string]$eq.hid); if ($hj) { $extra = ',"hero":' + $hj + ',"heroes":[' + $hj + ']' } }
+          $resp = '{"success":true,"equip":' + (H-Equip $eq) + $extra + $tail
+          H-Log "equip tp eid=$($eq.id) -> tp=$($eq.tp)"
+        }
+      }
+      if ($type -eq 61 -and $json -match '"fromId"') {
+        # 317 (wire 61) rpcPassEquipTp {fromId: donor, toId}: the target takes the donor's tp level, the donor
+        # goes back to 0; the client takes one ID235 itself
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $from = H-EquipFind $st ([string]$rq.fromId); $to = H-EquipFind $st ([string]$rq.toId)
+        if (-not $from -or -not $to -or (H-BagGet $st.items 'ID235') -lt 1) {
+          $resp = '{"success":false,"reason":"str_item_not_enough"' + $tail
+          H-Log "equip tp pass $($rq.fromId) -> $($rq.toId) refused"
+        } else {
+          H-Prop $to 'tp' (H-EquipTp $from)
+          H-Prop $from 'tp' 0
+          H-BagSet $st.items 'ID235' ((H-BagGet $st.items 'ID235') - 1)
+          H-Save $st
+          $hp = @(); foreach ($h in @(@([string]$from.hid, [string]$to.hid) | Where-Object { $_ } | Select-Object -Unique)) { $hj = H-HeroAny $st $h; if ($hj) { $hp += $hj } }
+          $resp = '{"success":true,"equips":[' + (H-Equip $from) + ',' + (H-Equip $to) + '],"heroes":[' + ($hp -join ',') + ']' + $tail
+          H-Log "equip tp pass $($from.id) -> $($to.id) tp=$($to.tp)"
+        }
+      }
+      if ($type -eq 30 -and $json -match '"fromTid"') {
+        # 286 (wire 30) rpcSynthesizeGems {fromTid, toTid, num}: num gems of toTid out of fromTid gems (cfg
+        # synthesizeNum per level step) plus coins; the client applies needGems / coinsCost itself
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $from = [string]$rq.fromTid; $to = [string]$rq.toTid; $num = [Math]::Max(1, [int]$rq.num)
+        $gc = H-Big 'gems' 'gems'
+        $chain = @(); $cur = $to; $ok = $false
+        for ($i = 0; $i -lt 12 -and $gc -and $cur; $i++) {
+          $r = $gc.$cur; if (-not $r) { break }
+          $chain += $r
+          if ([string]$r.synthesizeTid -eq $from) { $ok = $true; break }
+          $cur = [string]$r.synthesizeTid
+        }
+        $gNeed = 1; $cNeed = 0
+        if ($ok) {
+          foreach ($r in $chain) { $gNeed = $gNeed * [Math]::Max(1, [int]$r.synthesizeNum) }
+          for ($i = $chain.Count - 1; $i -ge 0; $i--) { $cNeed = [int64]$chain[$i].coinCost + [Math]::Max(1, [int]$chain[$i].synthesizeNum) * $cNeed }
+        }
+        $gNeed = $gNeed * $num; $cNeed = $cNeed * $num
+        if (-not $ok -or (H-BagGet $st.gems $from) -lt $gNeed -or [int64]$st.coins -lt $cNeed) {
+          $resp = '{"success":false,"reason":"str_item_not_enough"' + $tail
+          H-Log "gem synth $from -> $to x$num refused (need $gNeed gems, $cNeed coins)"
+        } else {
+          H-BagSet $st.gems $from ((H-BagGet $st.gems $from) - $gNeed)
+          H-BagSet $st.gems $to ((H-BagGet $st.gems $to) + $num)
+          $st.coins = [int64]$st.coins - $cNeed
+          H-Save $st
+          $resp = '{"success":true,"coinsCost":' + $cNeed + ',"needGems":' + $gNeed + $tail
+          H-Log "gem synth $from x$gNeed -> $to x$num coins=$cNeed"
+        }
+      }
+      if ($type -eq 31 -and $json -match '"index"') {
+        # 287 (wire 31) rpcUnlockEquipGemsSlot {id, index (1-based)}: cfg unlockConfig cost, applied by the client
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eq = H-EquipFind $st ([string]$rq.id); $idx = [int]$rq.index
+        $uc = $null; $ul = H-CfgRow 'gems' 'unlockConfig'; if ($ul -and $idx -ge 1 -and $idx -le @($ul).Count) { $uc = @($ul)[$idx - 1] }
+        $fail = ''
+        if (-not $eq -or $idx -lt 1 -or $idx -gt 3) { $fail = 'str_max_level' }
+        elseif ($uc -and [int64]$st.coins -lt [int64]$uc.coinCost) { $fail = 'str_coins_not_enough' }
+        elseif ($uc -and $uc.itemTid -and (H-BagGet $st.items $uc.itemTid) -lt [int]$uc.itemNum) { $fail = 'str_item_not_enough' }
+        if ($fail) {
+          $resp = '{"success":false,"reason":"' + $fail + '"' + $tail
+          H-Log "gem slot unlock id=$($rq.id) index=$idx refused: $fail"
+        } else {
+          $gm = H-EquipGm $eq; $gm[$idx - 1].u = $true
+          H-Prop $eq 'gm' $gm
+          $extra = ''
+          if ($uc) {
+            if ([int64]$uc.coinCost -gt 0) { $st.coins = [int64]$st.coins - [int64]$uc.coinCost; $extra += ',"coinCost":' + [int64]$uc.coinCost }
+            if ($uc.itemTid) { H-BagSet $st.items $uc.itemTid ((H-BagGet $st.items $uc.itemTid) - [int]$uc.itemNum); $extra += ',"itemCost":' + [int]$uc.itemNum }
+          }
+          H-Save $st
+          $resp = '{"success":true' + $extra + ',"equip":' + (H-Equip $eq) + $tail
+          H-Log "gem slot unlock eid=$($eq.id) index=$idx"
+        }
+      }
+      if (($type -eq 32 -or $type -eq 33) -and $json -match '"index"' -and $json -match '"tid"') {
+        # 288 (wire 32) rpcMountGems {id, index, tid, gid} / 289 (wire 33) rpcUnmountGems {id, index, tid}: the
+        # client moves the gem between the bag and the slot itself
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $eq = H-EquipFind $st ([string]$rq.id); $idx = [int]$rq.index; $gt = [string]$rq.tid
+        $fail = ''
+        if (-not $eq -or $idx -lt 1 -or $idx -gt 3) { $fail = 'str_max_level' }
+        elseif ($type -eq 32 -and (H-BagGet $st.gems $gt) -lt 1) { $fail = 'str_item_not_enough' }
+        if ($fail) {
+          $resp = '{"success":false,"reason":"' + $fail + '"' + $tail
+          H-Log "gem type=$type id=$($rq.id) index=$idx tid=$gt refused: $fail"
+        } else {
+          $gm = H-EquipGm $eq
+          if ($type -eq 32) {
+            if ($gm[$idx - 1].t) { H-BagSet $st.gems $gm[$idx - 1].t ((H-BagGet $st.gems $gm[$idx - 1].t) + 1) }
+            $gm[$idx - 1].t = $gt; $gm[$idx - 1].u = $true
+            H-BagSet $st.gems $gt ((H-BagGet $st.gems $gt) - 1)
+          } else {
+            if ($gm[$idx - 1].t) { H-BagSet $st.gems $gm[$idx - 1].t ((H-BagGet $st.gems $gm[$idx - 1].t) + 1) }
+            $gm[$idx - 1].t = ''
+          }
+          H-Prop $eq 'gm' $gm
+          H-Save $st
+          $extra = ''
+          if ($eq.hid) { $hj = H-HeroAny $st ([string]$eq.hid); if ($hj) { $extra = ',"heroes":[' + $hj + ']' } }
+          $resp = '{"success":true,"equip":' + (H-Equip $eq) + $extra + $tail
+          H-Log "gem $(if ($type -eq 32) { 'mount' } else { 'unmount' }) eid=$($eq.id) index=$idx tid=$gt"
+        }
+      }
+      if (($type -eq 128 -and $json -match '"newGem"') -or ($type -eq 129 -and $json -match '"currentTid"')) {
+        # 384 (wire 128) rpcSynthesizeDoubleGems {mainTid, secondTid, newGem, needItemTid, num} / 385 (wire 129)
+        # rpcDecomposeDoubleGems {currentTid}: the client moves the gems itself, the reply carries the cost item
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $dg = H-Big 'doublegems' 'doublegems'
+        $gt = [string]$rq.newGem; if ($type -eq 129) { $gt = [string]$rq.currentTid }
+        $row = $null; if ($dg -and $gt) { $row = $dg.$gt }
+        $it = ''; $n = 0
+        if ($row) { $it = [string]$row.needTid; if ($type -eq 128) { $n = [int]$row.synthesizeNum } else { $n = [int]$row.decomposeNum } }
+        $fail = ''
+        if (-not $row) { $fail = 'str_max_level' }
+        elseif ($it -and (H-BagGet $st.items $it) -lt $n) { $fail = 'str_item_not_enough' }
+        elseif ($type -eq 128 -and ((H-BagGet $st.gems $row.mainGem) -lt 1 -or (H-BagGet $st.gems $row.secondGem) -lt 1)) { $fail = 'str_item_not_enough' }
+        elseif ($type -eq 129 -and (H-BagGet $st.gems $gt) -lt 1) { $fail = 'str_item_not_enough' }
+        if ($fail) {
+          $resp = '{"success":false,"reason":"' + $fail + '"' + $tail
+          H-Log "double gem type=$type tid=$gt refused: $fail"
+        } else {
+          $sign = 1; if ($type -eq 129) { $sign = -1 }
+          H-BagSet $st.gems $row.mainGem ((H-BagGet $st.gems $row.mainGem) - $sign)
+          H-BagSet $st.gems $row.secondGem ((H-BagGet $st.gems $row.secondGem) - $sign)
+          H-BagSet $st.gems $gt ((H-BagGet $st.gems $gt) + $sign)
+          $itJ = ''
+          if ($it) { $left = (H-BagGet $st.items $it) - $n; H-BagSet $st.items $it $left; $itJ = ',"item":{"tid":"' + $it + '","count":' + $left + '}' }
+          H-Save $st
+          $resp = '{"success":true' + $itJ + $tail
+          H-Log "double gem $(if ($type -eq 128) { 'synth' } else { 'split' }) $gt"
+        }
+      }
+      # ---------------- skills: tp (jinjie) and wash (xilian) ----------------
+      if (($type -eq 154 -or $type -eq 155) -and $json -match '"sid"') {
+        # 410 (wire 154) rpcTpSkill {sid, hid} / 411 (wire 155) rpcWashSkill {sid, itemTid, hid}. Bag / worn
+        # skills keep tp and fa (free attribute {type, num}) on the save's skill; a hero's innate skill
+        # (id SK<hero tid>) keeps them in the ttp / tfa bags.
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $sid = [string]$rq.sid
+        $sk = $null; foreach ($x in @($st.skills)) { if ($x -and [string]$x.id -eq $sid) { $sk = $x } }
+        $inn = ''; $stid = ''; $tp = 0; $fa = $null
+        if ($sk) {
+          $stid = [string]$sk.tid; if (H-Has $sk 'tp') { $tp = [int]$sk.tp }; if (H-Has $sk 'fa') { $fa = $sk.fa }
+        } elseif ($sid -like 'SK*') {
+          $inn = $sid.Substring(2); $stid = H-InnateTid $inn
+          $v = H-BagObj $st 'ttp' $inn; if ($v) { $tp = [int]$v }
+          $fa = H-BagObj $st 'tfa' $inn
+        }
+        $fail = ''; $itemsJ = @(); $useJ = ''
+        if (-not $stid) { $fail = 'str_can_not_tp' }
+        elseif ($type -eq 154) {
+          $max = @{ D = 0; C = 10; B = 30; A = 50 }[$stid.Substring(1, 1)]; if ($inn) { $max = 50 }
+          $c = H-CfgRow 'skillTpLevel' ('SJ' + $tp)
+          if ($tp -ge [int]$max -or -not $c) { $fail = 'str_max_level' }
+          else {
+            $need = @()
+            if ($c.normal -and $c.normal.tid) { $need += $c.normal }
+            foreach ($b in @($c.breach)) { if ($b -and $b.tid) { $need += $b } }
+            $sc = H-CfgRow 'skills' $stid
+            if ($sc -and $sc.benefit) { $k = @($sc.benefit.PSObject.Properties.Name)[0]; if ($k -and $c.$k -and $c.$k.tid) { $need += $c.$k } }
+            foreach ($n in $need) { if ((H-BagGet $st.items $n.tid) -lt [int]$n.num) { $fail = 'str_item_not_enough' } }
+            if (-not $fail) {
+              foreach ($n in $need) { H-BagSet $st.items $n.tid ((H-BagGet $st.items $n.tid) - [int]$n.num); $itemsJ += '{"tid":"' + $n.tid + '","num":' + [int]$n.num + '}' }
+              $ntp = $tp + 1
+              $c1 = H-CfgRow 'skillTpLevel' ('SJ' + $ntp)
+              $g0 = [int]$c.grade; $g1 = $g0; if ($c1) { $g1 = [int]$c1.grade }
+              if ($ntp -ge 10 -and -not $fa) { $fa = H-FreeAttr $g1 '' }
+              elseif ($fa -and $g1 -ne $g0) {
+                $f0 = H-CfgRow 'skillFreeAttr' ([string]$g0); $f1 = H-CfgRow 'skillFreeAttr' ([string]$g1)
+                if ($f0 -and $f1 -and $f0.([string]$fa.type) -and $f1.([string]$fa.type)) { $fa = [pscustomobject]@{ type = [string]$fa.type; num = [int]([double]$fa.num + [double]$f1.([string]$fa.type).minNum - [double]$f0.([string]$fa.type).minNum) } }
+              }
+              $tp = $ntp
+            }
+          }
+        } else {
+          $it = [string]$rq.itemTid
+          $c = H-CfgRow 'skillTpLevel' ('SJ' + $tp)
+          if (-not $fa -or -not $c) { $fail = 'str_can_not_tp' }
+          elseif (-not $it -or (H-BagGet $st.items $it) -lt 1) { $fail = 'str_item_not_enough' }
+          else {
+            $keep = ''; if ($it -eq 'ID980') { $keep = [string]$fa.type }
+            $fa = H-FreeAttr ([int]$c.grade) $keep
+            H-BagSet $st.items $it ((H-BagGet $st.items $it) - 1)
+            $left = H-BagGet $st.items $it
+            $useJ = ',"useItem":' + $(if ($left -gt 0) { '{"tid":"' + $it + '","count":' + $left + '}' } else { 'null' })
+          }
+        }
+        if ($fail) {
+          $resp = '{"success":false,"reason":"' + $fail + '"' + $tail
+          H-Log "skill type=$type sid=$sid refused: $fail (tp=$tp)"
+        } else {
+          $extra = ''
+          if ($inn) {
+            H-BagPut $st 'ttp' $inn $tp
+            if ($fa) { H-BagPut $st 'tfa' $inn $fa }
+            H-Save $st
+            $hj = H-HeroAny $st $inn; if ($hj) { $extra = ',"hero":' + $hj + ',"heroes":[' + $hj + ']' }
+          } else {
+            H-Prop $sk 'tp' $tp
+            if ($fa) { H-Prop $sk 'fa' $fa }
+            H-Save $st
+            $extra = ',"skill":' + (H-SkillJ $sk)
+            if ((H-Has $sk 'hid') -and $sk.hid) { $hj = H-HeroAny $st ([string]$sk.hid); if ($hj) { $extra += ',"hero":' + $hj + ',"heroes":[' + $hj + ']' } }
+          }
+          $resp = '{"success":true,"itemConfig":[' + ($itemsJ -join ',') + ']' + $useJ + $extra + $tail
+          H-Log "skill $(if ($type -eq 154) { 'tp' } else { 'wash' }) sid=$sid tid=$stid -> tp=$tp fa=$(if ($fa) { "$($fa.type):$($fa.num)" })"
+        }
+      }

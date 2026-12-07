@@ -1,4 +1,4 @@
-accelerate_consumes	<raw> L�h넲Q���hy���{6���[�e�p�rK
+accelerate_consumes	[50,50,50,50,50,50,50,50,50,50]
 accelerate_time	<raw> 60
 daily_limit	<raw> 10
 expert_credits	<raw> 300

@@ -1,0 +1,58 @@
+  # a hero's innate skill tid: cfg skillId, except the four "wuxue zongshi" heroes whose final art does not
+  # match the placeholder cfg (HA051 Huang Chang, HA053 Qingqing, HA056 Sanbao eunuch)
+  function H-InnateTid($tid) {
+    $fix = @{ 'HA051' = 'SA007'; 'HA053' = 'SC700'; 'HA056' = 'SA013' }
+    if ($fix.ContainsKey([string]$tid)) { return $fix[[string]$tid] }
+    $c = $null; if ($heroCfg) { $c = $heroCfg[[string]$tid] }
+    if ($c -and $c.skillId) { return [string]$c.skillId }
+    return ''
+  }
+  # skill "jinjie" (tp): cfg skillAddValue gives the attribute and what every level adds to it
+  function H-SkillTpBen($stid, $tp) {
+    $out = @{ type = ''; sum = 0.0 }
+    $av = H-CfgRow 'skillAddValue' $stid
+    if (-not $av -or -not $av.type) { return $out }
+    $out.type = [string]$av.type
+    $list = @($av.addValue)
+    for ($i = 0; $i -lt [int]$tp -and $i -lt $list.Count; $i++) { $out.sum += [double]$list[$i] }
+    return $out
+  }
+  # the free attribute a skill gets at tp 10: cfg skillFreeAttr by grade (tp / 10, 1..5); upper half of the range
+  function H-FreeGrade($tp) { return [Math]::Max(1, [Math]::Min(5, [int][Math]::Floor([int]$tp / 10))) }
+  function H-FreeAttr($grade, $keep) {
+    $row = H-CfgRow 'skillFreeAttr' ([string]$grade); if (-not $row) { return $null }
+    $ty = [string]$keep
+    if (-not $ty -or -not $row.$ty) {
+      $open = @($row.PSObject.Properties | Where-Object { $_.Value -and $_.Value.open } | ForEach-Object { $_.Name })
+      if ($open.Count -eq 0) { return $null }
+      $ty = [string]$open[$rng.Next($open.Count)]
+    }
+    $r = $row.$ty
+    $n = [int][Math]::Round(([double]$r.minNum + [double]$r.maxNum) / 2 + ([double]$r.maxNum - [double]$r.minNum) / 2 * $rng.NextDouble())
+    return [pscustomobject]@{ type = $ty; num = $n }
+  }
+  function H-SkillJ($s) {
+    $c = H-CfgRow 'skills' $s.tid
+    $lv = 1; if ($s.level) { $lv = [int]$s.level }
+    $extra = ''
+    if ($c) {
+      # numbers grow with the level: base + growth * (level - 1)
+      $n = $lv - 1
+      $bp = @()
+      if ($c.benefit) {
+        foreach ($p in $c.benefit.PSObject.Properties) {
+          $g = 0.0; if ($c.growth -and $null -ne $c.growth.($p.Name)) { $g = [double]$c.growth.($p.Name) }
+          $bp += ('"' + $p.Name + '":' + [Math]::Round([double]$p.Value + $g * $n, 4))
+        }
+      }
+      $gp = 0.0; $gv = 0.0
+      if ($c.growth) { if ($null -ne $c.growth.power) { $gp = [double]$c.growth.power }; if ($null -ne $c.growth.value) { $gv = [double]$c.growth.value } }
+      $extra = ',"benefit":{' + ($bp -join ',') + '},"growth":' + (H-J $c.growth) + ',"weight":' + [double]$c.weight + ',"power":' + [Math]::Round([double]$c.power + $gp * $n, 2) + ',"value":' + [int]([double]$c.value + $gv * $n)
+    }
+    # tp: level, what it adds so far (the "jinjie" view reads tpBenefit[type]) and, from tp 10 on, the free attribute
+    $tp = 0; if (H-Has $s 'tp') { $tp = [int]$s.tp }
+    $tb = H-SkillTpBen $s.tid $tp
+    $tbJ = '{}'; if ($tb.type) { $tbJ = '{"' + $tb.type + '":' + (H-Num $tb.sum) + '}' }
+    $faJ = ''; if ((H-Has $s 'fa') -and $s.fa.type -and $tp -ge 10) { $faJ = ',"freeAttr":{"type":"' + $s.fa.type + '","num":' + [int]$s.fa.num + '}' }
+    return '{"id":"' + $s.id + '","tid":"' + $s.tid + '","level":' + $lv + ',"tpLevel":' + $tp + ',"tpBenefit":' + $tbJ + $faJ + ',"exp":0,"bonusLevel":0,"juejiAddLevel":0,"juejiCompleted":false,"hid":"' + $(if ($s.PSObject.Properties.Name -contains 'hid' -and $s.hid) { [string]$s.hid } else { '' }) + '"' + $extra + '}'
+  }

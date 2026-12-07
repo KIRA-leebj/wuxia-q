@@ -2390,7 +2390,6 @@
 	<raw> K他命
 	<raw> K粉冰出售
 	<raw> K药
-	<raw> LittleBuddha
 	<raw> MAI骚
 	<raw> MAKING
 	<raw> MC军团
@@ -7048,243 +7047,6 @@
 	<raw> kyway3.com
 	<raw> kzvi4iiutr11e.cn
 	<raw> k粉
-	<raw> l-ai.cn
-	<raw> l.2010wyt.com
-	<raw> l.94aomm.com
-	<raw> l.bugxue.com
-	<raw> l.hzau.edu.cn
-	<raw> l.netfacil.th.im
-	<raw> l.og369.com
-	<raw> l.uye123.com
-	<raw> l0rd.codz.com
-	<raw> l11l10oo0.qaqa126.8866.org
-	<raw> l2-life.ru
-	<raw> l2jom.cn
-	<raw> l3ie445b.cn
-	<raw> l9k.com
-	<raw> l9l9i.cn
-	<raw> la113.cn
-	<raw> la2lah.ru
-	<raw> la5252.2288.org
-	<raw> laa
-	<raw> ladh.cz.cc
-	<raw> lafatfind.com
-	<raw> lagunabich.cn
-	<raw> laibuji.w528e.cn
-	<raw> laichangxing
-	<raw> laikaha.cn
-	<raw> lailai11.3322.org
-	<raw> lalafafa123369.midea.gx.cn
-	<raw> lalaka.biz
-	<raw> lalocationmanager.com
-	<raw> lama
-	<raw> lamuifeierde
-	<raw> langke.bad.mn
-	<raw> langke.fw.nu
-	<raw> langke.hit.la
-	<raw> langma.w110.badudn.cc
-	<raw> langmm.u.to
-	<raw> langqun1.com
-	<raw> langye.vicp.net
-	<raw> langyou.info
-	<raw> lanuevaeradeldearrollo.com
-	<raw> laoding.net
-	<raw> laogong.info
-	<raw> laola
-	<raw> lat-video-online.com
-	<raw> latcountb.com
-	<raw> latcountc.com
-	<raw> laverdad.0fee.net
-	<raw> lawd.poloi999.cn
-	<raw> lazzarimage.com
-	<raw> la萨
-	<raw> lb.mainpage.cc
-	<raw> lb.perfectexe.com
-	<raw> lciejqe.cn
-	<raw> lcode.3322.org
-	<raw> le_1.520xz.com
-	<raw> leaktar.com
-	<raw> leawo.cn
-	<raw> leepatnight.cn
-	<raw> leo.ppeb.tk
-	<raw> leoe.3322.org
-	<raw> leonardandelf.com
-	<raw> leu.akpe.name
-	<raw> lf9886.91mt.com
-	<raw> lgbincolar.com
-	<raw> lhhhh112.3322.org
-	<raw> li.5lf.com.cn
-	<raw> li1l.3322.org
-	<raw> li28.vicp.net
-	<raw> li3bn.3322.org
-	<raw> lian.10000ip.cn
-	<raw> lianzhan
-	<raw> liao.577renti.cn
-	<raw> liao.mm972.com
-	<raw> liao.w4.8868.in
-	<raw> lichangchun
-	<raw> lidahi
-	<raw> lidazhao
-	<raw> lidenghui
-	<raw> liehazhe.com
-	<raw> liening
-	<raw> ligen
-	<raw> lihi.maya777.com
-	<raw> lihongzhi
-	<raw> likeko.com
-	<raw> likeondemand.com
-	<raw> likeqiang
-	<raw> lilanqing
-	<raw> lilj.u
-	<raw> linbiao
-	<raw> linbiao.9966.org
-	<raw> linda.luca232.pochta.ru
-	<raw> linezing.8800.org
-	<raw> lingjihua
-	<raw> lingluanqi.cn
-	<raw> lingqi-taobao.com
-	<raw> linhi1.8888168.cn
-	<raw> link.veexx.com
-	<raw> link2.topwyt.com
-	<raw> link666.info
-	<raw> linken
-	<raw> linkmater.com
-	<raw> linofoter.com
-	<raw> linuxcotablanca.com
-	<raw> lir.nna.cc
-	<raw> liruihuan
-	<raw> lit.9bic.net
-	<raw> lit.htmi3.com
-	<raw> litedownloadeek.cn
-	<raw> liteonlineantivirucan.com
-	<raw> litetoplocateite.cn
-	<raw> liteurl.com
-	<raw> litianyi.down.lv-n.cn
-	<raw> liubocheng
-	<raw> liudidi.9966.org
-	<raw> liugirl.cn
-	<raw> liuhaoqi
-	<raw> liuhecai.cc
-	<raw> liuhizhounian.qqxuexiao.com
-	<raw> liui
-	<raw> liuqi
-	<raw> liuyang.h19.y733.cn
-	<raw> liuyang03.l123.e80888.com
-	<raw> liuyunhan
-	<raw> liuyunhan 
-	<raw> liveantimalwarequickcnan.com
-	<raw> liveantivirucanner.com
-	<raw> livenv.co.cc
-	<raw> livetar.info
-	<raw> liy.nna.cc
-	<raw> liyongcctv.com
-	<raw> liz.8866.org
-	<raw> lizhao5.cn
-	<raw> lj.mir2180.com
-	<raw> lj3q.biz
-	<raw> lj8jl.3322.org
-	<raw> lkbb.mba.org.cn
-	<raw> lkji9.cn
-	<raw> lky.nna.cc
-	<raw> ll.2015wyt.com
-	<raw> ll.9981ly.com
-	<raw> ll.pin6.biz
-	<raw> ll.wwooaini88.com
-	<raw> ll9026.cn
-	<raw> llet.taoibaa.cn
-	<raw> lll.xaoh.cn
-	<raw> lllfff.com
-	<raw> lllj4.cn
-	<raw> llt.taoibcc.cn
-	<raw> llt.taoibe.cn
-	<raw> llu76hg.9966.org
-	<raw> llwa.3322.org
-	<raw> lly9.com
-	<raw> lm.qjiuba.com
-	<raw> lm.regitear.info
-	<raw> lmok1234xing.w239.dn911.cn
-	<raw> ln.qc.cx
-	<raw> lndn1.cncmax.cn
-	<raw> lndn10.cncmax.cn
-	<raw> lndn2.cncmax.cn
-	<raw> lndn3.cncmax.cn
-	<raw> lndn4.cncmax.cn
-	<raw> lndn5.cncmax.cn
-	<raw> lndn6.cncmax.cn
-	<raw> lndn7.cncmax.cn
-	<raw> lndn8.cncmax.cn
-	<raw> lndn9.cncmax.cn
-	<raw> lnfcjcy.gov.cn
-	<raw> lnt888.3322.org
-	<raw> lo.nna.cc
-	<raw> lo022.cn
-	<raw> lo02aq.cn
-	<raw> lo1j.8800.org
-	<raw> lo9988.cn
-	<raw> load.ddo.loadcode.meibu.com
-	<raw> loaddaig.com
-	<raw> loading.own.cz
-	<raw> lock8.vicp.net
-	<raw> lodfewpleaer.com
-	<raw> log.adence.co.kr
-	<raw> log.y5z.info
-	<raw> login.ageofrappelz.com
-	<raw> logixoft.com
-	<raw> lokut.cn
-	<raw> lonelywifehookup.com
-	<raw> longyitiaov7.cn
-	<raw> look.ikik.cn
-	<raw> look1314.cn
-	<raw> lookjh.com
-	<raw> lopaman.com
-	<raw> lordren.com
-	<raw> lorentil.cn
-	<raw> louecn.cn
-	<raw> love-ye.wyt91.com
-	<raw> love.cankj.cn
-	<raw> loveh.v2.gedn.cn
-	<raw> loveing.count.xj.cn
-	<raw> loveuu.org.cn
-	<raw> lovexe04.9966.org
-	<raw> loveyou.wwooaini88
-	<raw> lowje12.cn
-	<raw> lowprice-med.net
-	<raw> loyal-porno.com
-	<raw> loyaltube10.com
-	<raw> lp36.net
-	<raw> lpifip.ttqipai.com
-	<raw> lqqv.com
-	<raw> ltnc.info
-	<raw> ltterd0x.cn
-	<raw> luceng.com
-	<raw> lucheng.u
-	<raw> luck1144.cn
-	<raw> luckweb.8866.org
-	<raw> lucyy.8800.org
-	<raw> lujiji.com
-	<raw> lunlidianying.1274.net.cn
-	<raw> lunlidianyingxiazai.1174.net.cn
-	<raw> luogan
-	<raw> luoliao999.cn
-	<raw> luoliaomeinv.cn
-	<raw> luoliaow.com
-	<raw> luoronghuan
-	<raw> luort.com
-	<raw> luoxialu.cn
-	<raw> luxiulian
-	<raw> luyi
-	<raw> lvjht.eu
-	<raw> lwawa.cn
-	<raw> lwj.com
-	<raw> lxm888.com
-	<raw> ly.40ee.com
-	<raw> lybb.info
-	<raw> lyboidomen.cn
-	<raw> lydfyy.pway.cn
-	<raw> lyx-game.cn
-	<raw> lzey.3322.org
-	<raw> lzwd.3322.org
-	<raw> lzzcom.com
 	<raw> m-qq.com
 	<raw> m.3992929.com
 	<raw> m.99081.com
@@ -26885,6 +26647,244 @@
 	<raw> ＵＲ
 	<raw> Ｘ到噴屎尿
 	?                                         ?
+	[K�0����C�P
+	{�!����K�E�s �
+	{�#킧J�H�
+	{�1����D�\
+	{�=���W�D�\
+	{�>����R�R�
+	{�p���	�D�\
+	{�t���	�^�
+	{�-���
+	{�(���J�R
+	{�+��� 
+	{�!ꀫ�D�
+	{� ��� �	�^�
+	{�(���	�P�<x���o;����7
+	{�j���
+	{�}��� 
+	{@�)����@��>
+	{@�4����S�I�s*��
+	{A� ���W��^�:
+	{A�!���J�I
+	{Cb�v
+	{C�
+	{C� ����N��s*�
+	{C� ���J�B�
+	{C�!��� ��T�s'��
+	{C�#�Ѱ�	�D
+	{C�#�Ѱ�C�\�
+	{C�#�Ѱ�S�]�
+	{C�#�Ѱ�D��8=
+	{C�#�հ���<-���y`�
+	{C�#�ٰ�S�
+	{C�#���J�I�^
+	{C�#���J�I�^
+	{C�#���U�D�\
+	{C�%
+	{C�%�հ�]
+	{C�%������dg���2b瘐E�>
+	{C�%��� �	�^�
+	{C�&���J��	�s*�
+	{C�'����N�V
+	{C�'����	�^�
+	{C�'����	�^�
+	{C�(�
+	{C�(�ܰ�
+	{C�(�ݯU���s&��
+	{C�+����I�P�<.��4l�
+	{C�,���J�D
+	{C�/���J�I
+	{C�1����F�T�9,���8o����=
+	{C�1����O�R�
+	{C�1����U�T
+	{C�>���	�@��2$
+	{C�i���� �_�4'߬�8n
+	{C�u�� 
+	{C�v놰V���/.
+	{D�|悰]�J��2$
+	{E�-����U�R�0
+	{G�!��V�	�C�
+	{G�*����C�]�s*��
+	{G�/���J�H�
+	{G�3��� 
+	{G�4����O��3
+	{G�j����I�\�
+	{G�j����S�
+	{G�u��T�]�R�0
+	{H�)�ƬU��R�0
+	{H�.���W��^�:
+	{H�5���
+	{I�&����H�V�>'
+	{I�-�� 
+	{I�j���J�D
+	{J�,���V���s&��
+	{K� ����F��s9���#b獝
+	{K� ���J���2;�
+	{K�!�
+	{K�!�°�	�R
+	{K�!�۰�J
+	{K�!����F�U�>&�
+	{K�!������s&��
+	{K�!����D�E�4=߬�9
+	{K�!����
+	{K�!��� �
+	{K�!��� �H�U�8"���
+	{K�!���J�H�
+	{K�!���J�I�^
+	{K�!����B�_�4?���4b�ы�
+	{K�!����F�F�/,���4h����3�1
+	{K�!����N�D�<'���y`��
+	{K�#�ݳ�H�P�s*��
+	{K�#����
+	{K�#��� �N�R�
+	{K�#���J�I
+	{K�%��
+	{K�%���
+	{K�%��� �
+	{K�&���
+	{K�&����@
+	{K�&���J���2;�
+	{K�&���W��^�:
+	{K�(��V�	�C�
+	{K�*��T��A�>'
+	{K�*���
+	{K�*��� 
+	{K�+�êJ��	�4'
+	{K�+��S�B�E�s*�
+	{K�+����	�^�
+	{K�+����Q�R�0
+	{K�+����
+	{K�+���]��R�0
+	{K�,�۫J�I
+	{K�,���
+	{K�,����D�\
+	{K�,����R�
+	{K�,����I�P�s8���2{���E�?�
+	{K�,���\�� �eg��
+	{K�,����D�
+	{K�-
+	{K�-������>&�
+	{K�-����C�F�s%̯�y`�
+	{K�.��
+	{K�/肨J�I�^
+	{K�/��
+	{K�/���P�E�>&�
+	{K�/����	�^�
+	{K�/����_�R�0
+	{K�1����
+	{K�1����E�P�>(���:
+	{K�5�
+	{K�=����
+	{K�=����
+	{K�=���J���jz���9
+	{K�=���T�	� �ngߺ�o;�ы�
+	{K�j挨R�H�V
+	{K�j����I�E
+	{K�j���J�D
+	{K�j���J�D
+	{K�j����	�^�
+	{K�q�Ұ�J�R�
+	{K�|����	�T�
+	{L�'���J�H��3
+	{L�*�D�P�s*�
+	{L�*�� �J�I�>'
+	{L�*�� �J�I�>'
+	{L�*�� �J�I�>'
+	{L�*�� �J�I�>'
+	{L�*�� �J�I�>'
+	{L�*�� �J�I�>'
+	{L�*�� �J�I�>'
+	{L�*�� �J�I�>'
+	{L�*�� �J�I�>'
+	{L�5���
+	{L�|挰W���/.
+	{M� ����D�\
+	{M� ����K�P�>&��:f���E�?�
+	{M� ���J�H�
+	{M� ���J�P��'
+	{M�!�ѮP���s&��
+	{M�!�ڰ�
+	{M�!����D�
+	{M�!����@�R�
+	{M�!��� �M�R�
+	{M�!���J�H�_�s1Ь�9
+	{M�!���J�P�^�4'Ӻ�
+	{M�!���J�^��s*��
+	{M�!���V�@�U�s*�
+	{M�!����B�^�6<ʬ�8n
+	{M�"����F�C�>&�
+	{M�#����H��>'
+	{M�%������2$
+	{M�%����I��2$
+	{M�%���J�H�
+	{M�*�հ�
+	{M�-����H�C�-9���y`��
+	{M�-����D�\
+	{M�.��T�	�C�
+	{M�.���J�I
+	{M�/P�D�
+	{M�/�ܰ�J
+	{M�/���W�_�)
+	{M�/����	�_
+	{M�1��� 
+	{M�4����J�U�3,�
+	{M�j��� �B�R�s"�
+	{M�j���J�I�^
+	{M�v�Ű�
+	{M�v�� 
+	{M�}挰�
+	{N�"�Ұ�J
+	{N�%��V�	�C�
+	{N�.�� 
+	{N�0����E�P�>'
+	{N�3����I�	�s*��
+	{N�4�ڨJ�N�
+	{N�j����D�
+	{N�j����B�R�
+	{N�j����D��3
+	{N�s���J���2;�
+	{N�t산�
+	{N�v�S�R�0
+	{N�}猯�	�^�
+	{N�}���	
+	{O�/P�N�V�*{���3m���E�>
+	{O�5����	�^�
+	{O�6����F��3/�
+	{R�"�İ�V�A�4g���
+	{R�r���
+	{S�2���	
+	{T�,���
+	{U�3��� 
+	{U�j���
+	{V�!�Ю�D�
+	{V�'����
+	{W�!�Ӱ�J
+	{W�#��
+	{W�(����^�_�% ���>-���_�>�(�!x
+	{W�(����^�_�sx���ym����
+	{W�(���	�N�G�>'
+	{W�(����D�\
+	{W�(���]��R�
+	{W�,���J�
+	{W�-
+	{W�-�ݰ�J
+	{W�-����
+	{W�/P�D�
+	{W�/���J���2;�
+	{W�6����
+	{W�6����F�
+	{W�<����D�
+	{W�=���\��^�:
+	{X� ��V�	�C�
+	{X�'�ٰ�J
+	{X�=��V�	�C�
+	{Z�|挰�J
+	{[�"�Ͱ�F��3
+	{[�&����
+	{[�+���	�I�R�
+	{[�i����D�
+	{[�p���J�H�
 	��                                     i�
 	����y
 <error page 136 cell 40> Found invalid data while decoding.

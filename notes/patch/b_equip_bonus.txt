@@ -1,0 +1,37 @@
+  function H-EquipBonus($st, $tid) {
+    $b = @{}
+    $main5 = @('hp', 'ap', 'mp', 'dex', 'dp')
+    $worn = @($st.equips | Where-Object { $_ -and $_.hid -and ([string]$_.hid -eq [string]$tid) })
+    $wornT = @($worn | ForEach-Object { [string]$_.tid })
+    foreach ($e in $worn) {
+      if ($e.mt -and $e.attr) {
+        $k = [string]$e.mt
+        if ($main5 -contains $k) { $b[$k] = ([double]$b[$k] + (H-EquipMain $e)) }
+        # the equip's extra attributes (cfg benefit): ratios on the five main stats, flat numbers on the rest
+        $bh = H-EquipBen $e
+        foreach ($a in @($bh.Keys)) { if ($main5 -contains $a) { $b['r_' + $a] = [double]$b['r_' + $a] + [double]$bh[$a] } else { $b[$a] = [double]$b[$a] + [double]$bh[$a] } }
+      }
+      # mounted gems: flat numbers
+      if (H-Has $e 'gm') {
+        foreach ($g in @($e.gm)) {
+          if (-not $g -or -not $g.t) { continue }
+          $gb = H-GemBonus $g.t
+          foreach ($a in @($gb.Keys)) { $b[$a] = [double]$b[$a] + [double]$gb[$a] }
+        }
+      }
+      # zhulian seats: the connect ratio always counts, the active number only while the linked equip is worn too
+      if (H-Has $e 'sw') {
+        $props = H-Big 'zhulian' 'props'
+        foreach ($s in @($e.sw)) {
+          if (-not $s -or -not $s.zid -or -not $props) { continue }
+          $pc = $props.([string]$s.zid); if (-not $pc) { continue }
+          $b['r_' + $pc.connectType] = [double]$b['r_' + $pc.connectType] + [double]$s.cb
+          if ($wornT -contains [string]$s.eid) {
+            $m = 1.0; if ((H-EquipLv $e) -ge 90) { $m = (H-EquipLv $e) / 90.0 }
+            $b[[string]$pc.activeType] = [double]$b[[string]$pc.activeType] + [double]$s.ab * $m
+          }
+        }
+      }
+    }
+    return $b
+  }

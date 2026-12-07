@@ -1,0 +1,107 @@
+  function H-EquipLv($e) {
+    if ($e.PSObject.Properties.Name -contains 'lv' -and [int]$e.lv -gt 1) { return [int]$e.lv }
+    return 1
+  }
+  function H-Prop($o, $name, $val) { $o | Add-Member -NotePropertyName $name -NotePropertyValue $val -Force }
+  function H-Has($o, $name) { return ($o -and ($o.PSObject.Properties.Name -contains $name) -and ($null -ne $o.$name)) }
+  function H-Num($v) { return ([double]$v).ToString([Globalization.CultureInfo]::InvariantCulture) }
+  # big single-row cfg maps (gems / doublegems / zhulian props ...), parsed once
+  $bigCfg = @{}
+  function H-Big($name, $key) {
+    $k = $name + '/' + $key
+    if (-not $bigCfg.ContainsKey($k)) { $bigCfg[$k] = H-CfgRow $name $key }
+    return $bigCfg[$k]
+  }
+  function H-EquipFind($st, $id) { foreach ($e in @($st.equips)) { if ($e -and [string]$e.id -eq [string]$id) { return $e } } return $null }
+  # equip "jinjie" (tp) level: save field tp. Every level adds the cfg tpConfig upLimit to the growth and
+  # scales the extra attributes by 1 + sum of addValue<rank>.
+  function H-EquipTp($e) { if (H-Has $e 'tp') { return [int]$e.tp } return 0 }
+  function H-EquipTpSum($e, $field) {
+    $n = H-EquipTp $e; if ($n -le 0) { return 0.0 }
+    $c = H-CfgRow 'equips' $e.tid; $s = 0.0
+    if ($c -and $c.tpConfig) { $tc = @($c.tpConfig); for ($i = 0; $i -lt $n -and $i -lt $tc.Count; $i++) { if ($null -ne $tc[$i].$field) { $s += [double]$tc[$i].$field } } }
+    return $s
+  }
+  function H-EquipGrow($e) { return [Math]::Round([double]$e.grow + (H-EquipTpSum $e 'upLimit'), 2) }
+  function H-EquipMain($e) {
+    return [int][Math]::Round([double]$e.attr + (H-EquipGrow $e) * ((H-EquipLv $e) - 1))
+  }
+  function H-EquipVal($e) {
+    $val = [int]$e.value; $lv = H-EquipLv $e
+    if ($lv -gt 1 -and $e.mt) { $ec = H-CfgRow 'equips' $e.tid; if ($ec -and $ec.valueAdded) { $val = $val + [int]$ec.valueAdded * ($lv - 1) } }
+    return $val
+  }
+  # the equip's extra attributes (cfg benefit) after tp, as an ordered name -> number table
+  function H-EquipBen($e) {
+    $out = [ordered]@{}
+    if (-not $e.ben) { return $out }
+    $src = $null; try { $src = [string]$e.ben | ConvertFrom-Json } catch {}
+    if (-not $src) { return $out }
+    $names = @($src.PSObject.Properties.Name)
+    $rank = @(); foreach ($a in @('hp', 'ap', 'mp', 'dex', 'dp', 'hr', 'dr', 'chr', 'crr', 'cm')) { if ($names -contains $a) { $rank += $a } }
+    foreach ($a in $names) { if ($rank -notcontains $a) { $rank += $a } }
+    $tp = H-EquipTp $e
+    foreach ($a in $names) {
+      $v = [double]$src.$a
+      if ($tp -gt 0) { $v = $v * (1 + (H-EquipTpSum $e ('addValue' + ([array]::IndexOf($rank, $a) + 1)))) }
+      if (@('hp', 'ap', 'mp', 'dex', 'dp') -contains $a) { $v = [Math]::Round($v, 2) } else { $v = [Math]::Round($v) }
+      $out[$a] = $v
+    }
+    return $out
+  }
+  # zhulian seats (save field sw: 3 x {lock, eid: linked equip TID, zid: cfg prop, cb: connect ratio, ab: active
+  # number}) and gem slots (save field gm: 3 x {u: unlocked, t: gem tid or ''})
+  function H-EquipSw($e) {
+    $sw = @(); if (H-Has $e 'sw') { $sw = @($e.sw) }
+    $out = @()
+    for ($i = 0; $i -lt 3; $i++) {
+      if ($i -lt $sw.Count -and $sw[$i]) { $out += $sw[$i] }
+      else { $out += [pscustomobject]@{ lock = ($i -gt 0); eid = ''; zid = ''; cb = 0; ab = 0 } }
+    }
+    return , $out
+  }
+  function H-EquipGm($e) {
+    $gm = @(); if (H-Has $e 'gm') { $gm = @($e.gm) }
+    $out = @()
+    for ($i = 0; $i -lt 3; $i++) {
+      if ($i -lt $gm.Count -and $gm[$i]) { $out += $gm[$i] } else { $out += [pscustomobject]@{ u = ($i -eq 0); t = '' } }
+    }
+    return , $out
+  }
+  function H-EquipExtraJ($e) {
+    $sp = @()
+    foreach ($s in (H-EquipSw $e)) { $sp += '{"lock":' + $(if ($s.lock) { 'true' } else { 'false' }) + ',"eid":"' + $s.eid + '","zid":"' + $s.zid + '","connectBenefit":' + (H-Num $s.cb) + ',"activeBenefit":' + (H-Num $s.ab) + '}' }
+    $gp = @()
+    foreach ($g in (H-EquipGm $e)) { $gp += '{"unlocked":' + $(if ($g.u) { 'true' } else { 'false' }) + $(if ($g.t) { ',"tid":"' + $g.t + '"' } else { '' }) + '}' }
+    return '"suitWith":[' + ($sp -join ',') + '],"gems":[' + ($gp -join ',') + ']'
+  }
+  # what one mounted gem gives: name -> number (double gems: main gem in full + 70% of the second one)
+  function H-GemBonus($tid) {
+    $h = @{}; $t = [string]$tid
+    if ($t -like 'gms*') {
+      $dg = H-Big 'doublegems' 'doublegems'; $r = $null; if ($dg) { $r = $dg.$t }
+      if ($r) {
+        $a = H-GemBonus $r.mainGem; foreach ($k in @($a.Keys)) { $h[$k] = [double]$h[$k] + [double]$a[$k] }
+        if ($r.secondGem) { $s = H-GemBonus $r.secondGem; foreach ($k in @($s.Keys)) { $h[$k] = [double]$h[$k] + [Math]::Floor([double]$s[$k] * 0.7) } }
+      }
+    } else {
+      $gc = H-Big 'gems' 'gems'; $r = $null; if ($gc) { $r = $gc.$t }
+      if ($r -and $r.bonusType) { $h[[string]$r.bonusType] = [double]$r.bonus }
+    }
+    return $h
+  }
+  function H-Equip($e) {
+    $hid = ''; if ($e.hid) { $hid = [string]$e.hid }
+    $ex = H-EquipExtraJ $e
+    $tp = H-EquipTp $e
+    if ($e.mt) {
+      # real equip (cfg numbers): one main attribute (base + growth x (level - 1)), the cfg benefit list
+      $bh = H-EquipBen $e; $bp = @(); foreach ($k in @($bh.Keys)) { $bp += '"' + $k + '":' + (H-Num $bh[$k]) }
+      $b = '{"' + $e.mt + '":' + $e.attr + '}'
+      $mb = '{"' + $e.mt + '":' + (H-EquipMain $e) + '}'
+      return '{"id":"' + $e.id + '","tid":"' + $e.tid + '","level":' + (H-EquipLv $e) + ',"value":' + (H-EquipVal $e) + ',"tpLevel":' + $tp + ',"hid":"' + $hid + '","base":' + $b + ',"growth":{"' + $e.mt + '":' + (H-Num (H-EquipGrow $e)) + '},"mainBenefit":' + $mb + ',"benefit":{' + ($bp -join ',') + '},' + $ex + '}'
+    }
+    $a = '{"hp":' + $e.attr + ',"ap":' + $e.attr + ',"mp":' + $e.attr + ',"dex":' + $e.attr + ',"dp":' + $e.attr + ',"hr":' + $e.attr + ',"dr":' + $e.attr + ',"chr":' + $e.attr + ',"crr":' + $e.attr + ',"cm":' + $e.attr + '}'
+    $g = '{"hp":1,"ap":1,"mp":1,"dex":1,"dp":1,"hr":1,"dr":1,"chr":1,"crr":1,"cm":1}'
+    return '{"id":"' + $e.id + '","tid":"' + $e.tid + '","level":1,"value":' + $e.value + ',"tpLevel":' + $tp + ',"hid":"' + $hid + '","base":' + $a + ',"growth":' + $g + ',"mainBenefit":' + $a + ',"benefit":{},' + $ex + '}'
+  }
