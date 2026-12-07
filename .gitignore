@@ -33,3 +33,6 @@
 *.bak
 # original third-party APKs kept locally
 /apk/
+# scratch backups of the server script
+*.before-*
+*.preinit
