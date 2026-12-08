@@ -128,14 +128,15 @@ $script:handler = {
     if (Test-Path $sf) {
       try {
         $o = (Get-Content $sf -Raw | ConvertFrom-Json)
+        # money stays fixed (user rule); reputation and item counts are normal currencies now:
+        # they change as the game spends and earns them (no load-time pinning)
         $o.coins = [int64]1000000000; $o.credits = [int64]10000000
-        $o.shengwang = [int64]10000000000
-        $o.renMoney = [int64]1000000; $o.duMoney = [int64]1000000
+        if (-not ($o.PSObject.Properties.Name -contains 'shengwang')) { $o | Add-Member -NotePropertyName shengwang -NotePropertyValue ([int64]1000) }
+        # old saves still carry the 10-billion reputation the server used to pin on every load;
+        # it is a normal earned/spent currency now, so bring a leftover pinned value back once
+        if ([int64]$o.shengwang -gt 1000000) { $o.shengwang = [int64]1000 }
         if (-not ($o.PSObject.Properties.Name -contains 'items') -or -not $o.items) { $o | Add-Member -NotePropertyName items -NotePropertyValue ([pscustomobject]@{}) -Force }
-        $fixed = @{ 'ID775' = 9999; 'ID774' = 9999; 'ID215' = 999; 'ID1315' = 999; 'ID081' = 999; 'ID016' = 999; 'ID017' = 999; 'ID254' = 999; 'ID005' = 999; 'ID006' = 999; 'ID009' = 999; 'ID098' = 999; 'ID099' = 999; 'ID100' = 999; 'ID1319' = 999 }
-        foreach ($fk in $fixed.Keys) { $o.items | Add-Member -NotePropertyName $fk -NotePropertyValue ([int]$fixed[$fk]) -Force }
         if (-not ($o.PSObject.Properties.Name -contains 'gems') -or -not $o.gems) { $o | Add-Member -NotePropertyName gems -NotePropertyValue ([pscustomobject]@{}) -Force }
-        foreach ($gp in @($o.gems.PSObject.Properties)) { $gp.Value = 99 }
         if ($o -and $o.level) {
           if (-not ($o.PSObject.Properties.Name -contains 'xheroes')) { $o | Add-Member -NotePropertyName xheroes -NotePropertyValue @() }
           if (-not ($o.PSObject.Properties.Name -contains 'items') -or -not $o.items) { $o | Add-Member -NotePropertyName items -NotePropertyValue ([pscustomobject]@{}) -Force }
@@ -160,7 +161,7 @@ $script:handler = {
           $script:tlv = $o.tlv
           # training-ground gains by hero tid (hero.xiulian_status) and the prestige (arena.score) they cost
           $script:xst = $o.xst
-          if (-not ($o.PSObject.Properties.Name -contains 'shengwang')) { $o | Add-Member -NotePropertyName shengwang -NotePropertyValue 10000000 }
+          if (-not ($o.PSObject.Properties.Name -contains 'shengwang')) { $o | Add-Member -NotePropertyName shengwang -NotePropertyValue 1000 }
           H-SidsRefresh $o
           # every hero starts at the level cap (user rule: default everything to the maximum)
           $chg0 = $false
@@ -185,15 +186,24 @@ $script:handler = {
             if (-not ($o.PSObject.Properties.Name -contains 'duMoney')) { $o | Add-Member -NotePropertyName duMoney -NotePropertyValue 10000000 }
             $chg0 = $true
           }
+          # one-time helper items for the zhuwei reroll buttons (drum / sky-drum / banner); after this
+          # they are normal items: the rerolls below take one each time
+          if (-not ($o.PSObject.Properties.Name -contains 'zwgift')) {
+            foreach ($zg in @('ID020', 'ID085', 'ID083', 'ID767', 'ID768', 'ID769', 'ID770', 'ID771', 'ID772')) { H-BagSet $o.items $zg ((H-BagGet $o.items $zg) + 50) }
+            $o | Add-Member -NotePropertyName zwgift -NotePropertyValue 1 -Force
+            $chg0 = $true
+          }
+          # zhuwei: every helper slot needs a rolled attribute and good-hero group from the first login
+          if (H-ZwEnsure $o) { $chg0 = $true }
           $script:cur = $o
           if ($chg0) { H-Save $o }
           return $o
         }
-      } catch {}
+      } catch { try { H-Log ("H-Load failed: " + $_.Exception.Message + " @ " + $_.InvocationInfo.ScriptLineNumber) } catch {} }
     }
     # new save: 1,000,000 credits and the top VIP level (26 = GM6; the client shows GM level = vipLevel - 20)
     $script:cur = $null
-    return [pscustomobject]@{ hero = ''; level = 71; exp = 0; coins = 1000000000; credits = 10000000; vipLevel = 26; heroLevel = 220; heroExp = 0; nextEquipId = 1; fights = 0; levels = @(); equips = @(); xheroes = @(); items = [pscustomobject]@{}; souls = [pscustomobject]@{}; hlv = [pscustomobject]@{}; hexp = [pscustomobject]@{}; slots = @(); parts = [pscustomobject]@{}; koujues = [pscustomobject]@{}; gems = [pscustomobject]@{}; tlv = [pscustomobject]@{}; xst = [pscustomobject]@{}; shengwang = 10000000000; skills = @(); forms = @() }
+    return [pscustomobject]@{ hero = ''; level = 71; exp = 0; coins = 1000000000; credits = 10000000; vipLevel = 26; heroLevel = 220; heroExp = 0; nextEquipId = 1; fights = 0; levels = @(); equips = @(); xheroes = @(); items = [pscustomobject]@{}; souls = [pscustomobject]@{}; hlv = [pscustomobject]@{}; hexp = [pscustomobject]@{}; slots = @(); parts = [pscustomobject]@{}; koujues = [pscustomobject]@{}; gems = [pscustomobject]@{}; tlv = [pscustomobject]@{}; xst = [pscustomobject]@{}; shengwang = 1000; skills = @(); forms = @() }
   }
   # bags (state.items / state.souls) are objects: tid -> count
   function H-BagGet($bag, $tid) {
@@ -201,8 +211,8 @@ $script:handler = {
     return 0
   }
   function H-BagSet($bag, $tid, $n) {
+    # normal set: spending lowers the count (the old "only ever goes up" guard is gone)
     if ($bag.PSObject.Properties.Name -contains $tid) {
-      if ([int]$n -lt [int]$bag.$tid) { return }
       if ($n -le 0) { $bag.PSObject.Properties.Remove($tid) } else { $bag.$tid = [int]$n }
     } elseif ($n -gt 0) { $bag | Add-Member -NotePropertyName $tid -NotePropertyValue ([int]$n) }
   }
@@ -216,6 +226,9 @@ $script:handler = {
   # each dump is read once per connection into a key -> raw json dictionary
   $cfgCache = @{}
   $rng = New-Object System.Random
+  # zhuwei decoded rows (attributes / sky_attributes / heroes) and its own random source
+  $zwCfg = @{}
+  $zwRnd = New-Object System.Random
   $gains = @{}
   $gainOrder = New-Object System.Collections.ArrayList
   function H-CfgRaw($name, $key) {
@@ -247,9 +260,20 @@ $script:handler = {
     }
     return $null
   }
+  # some heroes have an awake cfg row with no yuanfen (no marriageId anywhere): they are unfinished
+  # placeholders, so they are hidden from the hero list (they stay in the save untouched)
+  $awakeMarCache = @{}
+  function H-HasAwakeMarriage($tid) {
+    $k = [string]$tid
+    if ($awakeMarCache.ContainsKey($k)) { return [bool]$awakeMarCache[$k] }
+    $r = $false
+    $ac = H-CfgRow 'heroAwake' $k
+    if ($ac) { foreach ($nb in @($ac.normalBonus)) { if ($nb -and $nb.marriageId) { $r = $true; break } } }
+    $awakeMarCache[$k] = $r
+    return $r
+  }
   function H-J($o) {
-    if ($null -eq $o) { return '{}' }
-    return (ConvertTo-Json -InputObject $o -Compress -Depth 5)
+    if ($null -eq $o) { return '{}' }return (ConvertTo-Json -InputObject $o -Compress -Depth 5)
   }
   # ---- hero growth systems; save bags keyed by hero tid: jl (jingluo), bg (biguan), rd (rendu), aw (awake) ----
   function H-Bag($st, $name) {
@@ -391,7 +415,12 @@ $script:handler = {
     if ($ty -eq 'hero') {
       $sl = H-Slots $st
       $dep = @($sl | Where-Object { $_ })
+      # the hero itself must be on the line-up; after that the zhuwei helpers count as members too
       if ($dep -notcontains [string]$tid) { return $false }
+      for ($zi = 0; $zi -lt 8; $zi++) {
+        $zv = [string](H-ZwGet $st 'zwH' $zi)
+        if ($zv -and ($dep -notcontains $zv)) { $dep += $zv }
+      }
       foreach ($g in $grp) { if ($dep -notcontains $g) { return $false } }
       return $true
     }
@@ -1045,6 +1074,8 @@ $script:handler = {
   # marriages, soul stones and skills.
   function H-DeployUnits($st) {
     $out = @()
+    # zhuwei helpers boost the whole line-up (same numbers the helper screen shows)
+    $zb = H-ZwBenefit $st
     $slots = H-Slots $st
     for ($bi = 0; $bi -lt 7; $bi++) {
       $t = $null; if ($bi -lt $slots.Count) { $t = $slots[$bi] }
@@ -1063,6 +1094,11 @@ $script:handler = {
       $hj = H-HeroJ $tid $hid $lv $ex (H-Eids $st $tid) $eb
       $o = $null; try { $o = $hj | ConvertFrom-Json } catch {}
       if (-not $o) { continue }
+      if ($zb.Count -gt 0) {
+        foreach ($zk in @($zb.Keys)) {
+          if ($o.PSObject.Properties.Name -contains $zk) { $o.$zk = [double]$o.$zk + [double]$zb[$zk] }
+        }
+      }
       $sk = ''; if ($o.skill -and $o.skill.tid) { $sk = [string]$o.skill.tid }
       if ($o.xiulian_status) { foreach ($xa in @('hp', 'dex', 'ap', 'dp')) { $o.$xa = [int]$o.$xa + [int]$o.xiulian_status.$xa } }
       $out += [pscustomobject]@{
@@ -1403,8 +1439,11 @@ $script:handler = {
     if ($pool.Count -eq 0) { $pool = @('HA002') }
     $mt = [string]$pool[$rng.Next($pool.Count)]
     $nm = $rivalNames[$rng.Next($rivalNames.Count)]
-    $lv = [int]$st.heroLevel
-    return [pscustomobject]@{ id = ('R' + $kind + ('{0:d3}' -f $idx)); name = $nm; mainHero = $mt; level = $lv; rank = $rank; arenaLevel = [Math]::Max(1, $rank) }
+    $lv = [int]$st.level
+    $sw0 = 0; if (H-Has $st 'shengwang') { $sw0 = [int64]$st.shengwang }
+    $sc = $sw0 + [int64](12 - [int]$rank) * 200
+    if ($sc -lt 1) { $sc = 1 }
+    return [pscustomobject]@{ id = ('R' + $kind + ('{0:d3}' -f $idx)); name = $nm; mainHero = $mt; level = $lv; rank = $rank; arenaLevel = [Math]::Max(1, $rank); sc = $sc }
   }
   function H-RivalJ($r, $pos = 0) {
     # main_hero_awaked must be a BOOLEAN false: 0 is truthy in Lua and would send the client looking
@@ -1414,7 +1453,8 @@ $script:handler = {
     # vipLevel, arenaExp, arenaLevel and arenaLastRank (nil arenaLastRank = "arithmetic on a nil value").
     # $pos = the 1-based board position (see H-ArenaBoard); without it the stored sort key is shown.
     $rkv = [int]$r.rank; if ([int]$pos -gt 0) { $rkv = [int]$pos }
-    return '{"id":"' + $r.id + '","name":"' + $r.name + '","mainHero":"' + $r.mainHero + '","main_hero_awaked":false,"vipLevel":9,"arenaLevel":' + [int]$r.arenaLevel + ',"arenaExp":0,"rank":' + $rkv + ',"arenaRank":' + $rkv + ',"arenaLastRank":' + $rkv + ',"level":' + [int]$r.level + ',"score":' + [int]([Math]::Max(100, 3000 - 40 * $rkv)) + ',"win":300,"lose":0,"draw":0,"heimaNum":0,"totalValue":999999,"chief":{"id":"' + $r.id + '","name":"' + $r.name + '","zone":1,' + '"level":' + [int]$r.level + '},"slots":["' + $r.mainHero + '",null,null,null,null,null,null],"formation":{"tid":"FA000","level":1,"slots":["' + $r.mainHero + '",null,null,null,null,null,null]}}'
+    $scv = 0; if (H-Has $r 'sc') { $scv = [int64]$r.sc } else { $scv = [int64]([Math]::Max(100, 3000 - 40 * $rkv)) }
+    return '{"id":"' + $r.id + '","name":"' + $r.name + '","mainHero":"' + $r.mainHero + '","main_hero_awaked":false,"vipLevel":9,"arenaLevel":' + [int]$r.arenaLevel + ',"arenaExp":0,"rank":' + $rkv + ',"arenaRank":' + $rkv + ',"arenaLastRank":' + $rkv + ',"level":' + [int]$r.level + ',"score":' + $scv + ',"win":300,"lose":0,"draw":0,"heimaNum":0,"totalValue":999999,"chief":{"id":"' + $r.id + '","name":"' + $r.name + '","zone":1,' + '"level":' + [int]$r.level + '},"slots":["' + $r.mainHero + '",null,null,null,null,null,null],"formation":{"tid":"FA000","level":1,"slots":["' + $r.mainHero + '",null,null,null,null,null,null]}}'
   }
   function H-RivalsEnsure($st) {
     if (-not ($st.PSObject.Properties.Name -contains 'ar') -or -not $st.ar -or @($st.ar).Count -lt 9) {
@@ -1426,19 +1466,32 @@ $script:handler = {
     }
     # arena line-ups are plain units at the chief's level: older saves stored rank<=10 rivals at a
     # 1.2x level, so pull every stored rival back to the current chief level
+    $my = 0; if (H-Has $st 'shengwang') { $my = [int64]$st.shengwang }
+    $ri = 1
     foreach ($r in @($st.ar)) {
-      if ([int]$r.level -ne [int]$st.heroLevel) { H-Prop $r 'level' ([int]$st.heroLevel) }
+      # stored ranks collided in older saves (several rank 3s); renumber by list order (2, 3, ...)
+      if ([int]$r.rank -ne ($ri + 1)) { H-Prop $r 'rank' ($ri + 1) }
+      $ri++
+      if ([int]$r.level -ne [int]$st.level) { H-Prop $r 'level' ([int]$st.level) }
+      # older saves have no arena score: seed one around ours so the reputation board has an order;
+      # a leftover score from the old pinned 10-billion reputation is re-seeded the same way
+      if (-not (H-Has $r 'sc') -or [int64]$r.sc -le 0 -or [int64]$r.sc -gt 1000000) {
+        $sc0 = $my + [int64](12 - [int]$r.rank) * 200
+        if ($sc0 -lt 1) { $sc0 = 1 }
+        H-Prop $r 'sc' $sc0
+      }
     }
     return , @($st.ar)
   }
-  # arena board: the rivals keep their stored order (rank = sort key only) and we sit at our own
-  # 0-based rank "rk"; every row gets a unique 1-based position. A save without "rk" starts at the
-  # bottom so there is something to climb.
+  # arena board: sorted by arena score (= reputation). Rivals closer to the top have a higher score;
+  # we sit wherever our own reputation places us, every row gets a unique 1-based position.
   function H-ArenaBoard($st) {
     $rv = H-RivalsEnsure $st
-    $rvS = @($rv | Sort-Object { [int]$_.rank })
+    $my = 0; if (H-Has $st 'shengwang') { $my = [int64]$st.shengwang }
+    $rvS = @($rv | Sort-Object @{Expression = { [int64]$_.sc }; Descending = $true }, @{Expression = { [int]$_.rank }; Descending = $false })
     $me = $rvS.Count + 1
-    if (H-Has $st 'rk') { $me = [int]$st.rk + 1 }
+    $bi = 0
+    foreach ($r in $rvS) { $bi++; if ($my -gt [int64]$r.sc) { $me = $bi; break } }
     if ($me -lt 1) { $me = 1 }
     if ($me -gt ($rvS.Count + 1)) { $me = $rvS.Count + 1 }
     $rows = @(); $bi = 0
@@ -1450,8 +1503,8 @@ $script:handler = {
     $bd = H-ArenaBoard $st
     $rk = [int]$bd.me - 1
     $hrk = $rk; if ((H-Has $st 'hrk') -and ([int]$st.hrk -lt $hrk)) { $hrk = [int]$st.hrk }
-    # score is the reputation constant, never the save value (arena fights must not move it)
-    $sw = [int64]10000000000
+    # arena score IS the reputation: it moves with every arena win and orders the leaderboard
+    $sw = [int64]0; if (H-Has $st 'shengwang') { $sw = [int64]$st.shengwang }
     $win = 0; $lose = 0; $tf = 0
     if (H-Has $st 'awn') { $win = [int]$st.awn }
     if (H-Has $st 'als') { $lose = [int]$st.als }
@@ -1505,9 +1558,8 @@ $script:handler = {
     if (-not $rival) { $rival = $rv[0] }
     $bt = @()
     foreach ($u in (H-DeployUnits $st)) { if ($u) { $bt += $u } }
-    # arena is a straight fight: the rival fields plain cfg numbers at the chief's level, with no
-    # stat multiplier (older saves stored rivals at a boosted level, so pin it here as well)
-    $rival2 = [pscustomobject]@{ id = $rival.id; name = $rival.name; mainHero = $rival.mainHero; level = [int]$st.heroLevel; rank = $rival.rank; arenaLevel = $rival.arenaLevel }
+    # arena is a straight fight at the chief level (st.level), no stat multiplier
+    $rival2 = [pscustomobject]@{ id = $rival.id; name = $rival.name; mainHero = $rival.mainHero; level = [int]$st.level; rank = $rival.rank; arenaLevel = $rival.arenaLevel }
     foreach ($u in (H-RivalUnits $rival2 1.0)) { if ($u) { $bt += $u } }
     $d1 = @($bt | Where-Object { $_.side -eq 1 })
     $d2 = @($bt | Where-Object { $_.side -eq 2 })
@@ -1595,24 +1647,222 @@ $script:handler = {
     if (H-Has $st 'stm' -and @($st.mt) -eq 0 -and @($st.stm).Count -gt 0) { return , @($st.stm) }
     return , @()
   }
-  function H-ZwJ($st) {
-    # zhuwei (seven-star helper) positions: the client treats slots[] length as "opened count",
-    # everything past it is locked. All 8 are open on this server.
-    $cnt = 8
-    if ($st.PSObject.Properties.Name -contains 'zw' -and $st.zw) { $cnt = [int]$st.zw }
-    if ($cnt -lt 1) { $cnt = 1 }
-    $parts = @()
-    for ($i = 0; $i -lt $cnt; $i++) {
-      $h = ''
-      if ($st.PSObject.Properties.Name -contains 'zwH' -and $st.zwH) {
-        $k = [string]$i
-        if ($st.zwH.PSObject.Properties.Name -contains $k) { $h = [string]$st.zwH.$k }
-      }
-      if ($h) { $parts += ('{"hid":"' + $h + '"}') } else { $parts += '{}' }
-    }
-    return '{"slots":[' + ($parts -join ',') + '],"positions":[],"saved_slots":[]}'
+  # ---- zhuwei ("xiaohuoban"): support heroes that never deploy ----
+  # Each of the 8 slots carries its own rolled attribute (cfg zhuwei.attributes for slots 1-4,
+  # zhuwei.sky_attributes[slot] for 5-8) and a "good hero" group (cfg zhuwei.heroes); both are
+  # rolled once and kept in the save as 8-element arrays (zwA / zwG, zwH = placed helper tid).
+  # The reset items reroll them (RPC 176 / 237). Helpers count as line-up members for yuanfen
+  # (H-MarriageOn) and lend the whole line-up a stat bonus (H-ZwBenefit).
+  function H-ZwArr($v) {
+    # unwrap: a JSON array, a .NET array, or the {"value":[...],"Count":n} shape an old save wrote
+    if ($v -is [array]) { return , $v }
+    if ($v -and ($v.PSObject.Properties.Name -contains 'value') -and ($v.value -is [array])) { return , $v.value }
+    return $null
   }
-
+  function H-ZwGet($st, $name, $i) {
+    # slot field read: current saves use an 8-element array; an old object map still reads fine
+    if (-not (H-Has $st $name)) { return $null }
+    $v = $st.$name
+    $idx = [int]$i
+    $arr = H-ZwArr $v
+    if ($null -ne $arr) { if ($idx -ge 0 -and $idx -lt $arr.Count) { return $arr[$idx] }; return $null }
+    $k = [string]$idx
+    if ($v -and ($v.PSObject.Properties.Name -contains $k)) { return $v.$k }
+    return $null
+  }
+  function H-ZwPut($st, $name, $i, $val) {
+    # slot field write into an 8-element array (created on demand)
+    $idx = [int]$i
+    $arr = $null
+    if (H-Has $st $name) { $arr = H-ZwArr $st.$name }
+    if (-not $arr -or $arr.Count -lt 8) {
+      $arr2 = @($null) * 8
+      if (H-Has $st $name) {
+        $old = H-ZwArr $st.$name
+        $mp = $null; if ($null -eq $old) { $mp = $st.$name }
+        for ($j = 0; $j -lt 8; $j++) {
+          if ($old) { if ($j -lt $old.Count) { $arr2[$j] = $old[$j] } }
+          elseif ($mp -and ($mp.PSObject.Properties.Name -contains ([string]$j))) { $arr2[$j] = $mp.([string]$j) }
+        }
+      }
+      $st | Add-Member -NotePropertyName $name -NotePropertyValue $arr2 -Force
+      $arr = $st.$name
+      if ($null -eq (H-ZwArr $arr)) { $st.$name = $arr2; $arr = $arr2 }
+    }
+    if ($idx -ge $arr.Count) {
+      $arr3 = @($null) * ($idx + 1)
+      for ($j = 0; $j -lt $arr.Count; $j++) { $arr3[$j] = $arr[$j] }
+      $st.$name = $arr3
+      $arr = $st.$name
+      if ($null -eq (H-ZwArr $arr)) { $arr = $arr3; $st | Add-Member -NotePropertyName $name -NotePropertyValue $arr3 -Force }
+    }
+    $arr[$idx] = $val
+  }
+  function H-ZwOwned($st) {
+    $o = @()
+    if ($st.PSObject.Properties.Name -contains 'hero' -and $st.hero) { $o += [string]$st.hero }
+    if ($st.PSObject.Properties.Name -contains 'xheroes') { foreach ($x in @($st.xheroes)) { if ($x) { $o += [string]$x } } }
+    return , $o
+  }
+  function H-ZwPick($rows) {
+    # weighted pick (cfg "weight", default 100)
+    $rs = @($rows | Where-Object { $_ })
+    if ($rs.Count -eq 0) { return $null }
+    $tot = 0.0
+    foreach ($r in $rs) { $w = 100.0; if (H-Has $r 'weight') { $w = [double]$r.weight }; if ($w -lt 0.001) { $w = 100.0 }; $tot += $w }
+    $x = $zwRnd.NextDouble() * $tot
+    foreach ($r in $rs) { $w = 100.0; if (H-Has $r 'weight') { $w = [double]$r.weight }; if ($w -lt 0.001) { $w = 100.0 }; $x -= $w; if ($x -le 0) { return $r } }
+    return $rs[$rs.Count - 1]
+  }
+  function H-ZwSlotRows($i) {
+    # slots 1..4 roll from zhuwei.attributes; slots 5..8 from zhuwei.sky_attributes[slot index]
+    if ([int]$i -lt 4) {
+      if (-not $zwCfg.ContainsKey('attrs')) { $zwCfg['attrs'] = @(H-CfgRow 'zhuwei' 'attributes') }
+      return @($zwCfg['attrs'])
+    }
+    if (-not $zwCfg.ContainsKey('sky')) { $zwCfg['sky'] = H-CfgRow 'zhuwei' 'sky_attributes' }
+    $sky = $zwCfg['sky']
+    $k = [string][int]$i
+    if ($sky -and ($sky.PSObject.Properties.Name -contains $k)) { return @($sky.$k) }
+    return @()
+  }
+  function H-ZwHeroRows() {
+    if (-not $zwCfg.ContainsKey('heroes')) { $zwCfg['heroes'] = @(H-CfgRow 'zhuwei' 'heroes') }
+    return @($zwCfg['heroes'])
+  }
+  function H-ZwGroupRow($tid) {
+    foreach ($g in (H-ZwHeroRows)) { if ($g -and [string]$g.tid -eq [string]$tid) { return $g } }
+    return $null
+  }
+  function H-ZwAttr($st, $i) {
+    # one stable rolled attribute per slot, kept in st.zwA[i]
+    $row0 = H-ZwGet $st 'zwA' $i
+    if ($row0 -and (H-Has $row0 'attr') -and [string]$row0.attr) { return $row0 }
+    $pick = H-ZwPick (H-ZwSlotRows $i)
+    if (-not $pick) { return $null }
+    $am = $null; if (H-Has $pick 'addMax') { $am = $pick.addMax }
+    $row = [pscustomobject]@{ tid = [string]$pick.tid; attr = [string]$pick.attr; grade = [string]$pick.grade; increase = [double]$pick.increase; addMax = $am }
+    H-ZwPut $st 'zwA' $i $row
+    $script:zwRolled = $true
+    return $row
+  }
+  function H-ZwGroup($st, $i, $grade) {
+    # the slot's "good hero" group (cfg zhuwei.heroes), kept in st.zwG[i]
+    $g1 = H-ZwGroupRow ([string](H-ZwGet $st 'zwG' $i))
+    if ($g1) { return $g1 }
+    $pick = $null
+    if ([int]$i -lt 4) {
+      # drum slots: the whole grade counts, so the "good" list is the grade group
+      $gt = 'HZS901'; if ([string]$grade -eq 'B') { $gt = 'HZS902' } elseif ([string]$grade -eq 'C') { $gt = 'HZS903' } elseif ([string]$grade -eq 'D') { $gt = 'HZS904' }
+      $pick = H-ZwGroupRow $gt
+    }
+    if (-not $pick) {
+      # sky slots: one designated helper hero (the per-hero HZS groups)
+      $one = @(); foreach ($g2 in (H-ZwHeroRows)) { if ($g2 -and @($g2.hids).Count -eq 1) { $one += $g2 } }
+      $pick = H-ZwPick $one
+    }
+    if (-not $pick) { return $null }
+    H-ZwPut $st 'zwG' $i ([string]$pick.tid)
+    $script:zwRolled = $true
+    return $pick
+  }
+  function H-ZwEnsure($st) {
+    # roll every slot once so the helper screens have something to show from the first login
+    $script:zwRolled = $false
+    # rewrite the {"value":[...],"Count":n} shape an old save wrote back into a plain array
+    foreach ($fn in @('zwA', 'zwG', 'zwH', 'zwS')) {
+      if (-not (H-Has $st $fn)) { continue }
+      if ($st.$fn -is [array]) { continue }
+      $vals = H-ZwArr $st.$fn
+      if ($null -eq $vals) { continue }
+      $na = @($null) * 8
+      $lim = $vals.Count; if ($lim -gt 8) { $lim = 8 }
+      for ($j = 0; $j -lt $lim; $j++) { $na[$j] = $vals[$j] }
+      $st | Add-Member -NotePropertyName $fn -NotePropertyValue $na -Force
+      $script:zwRolled = $true
+    }
+    for ($i = 0; $i -lt 8; $i++) {
+      $r0 = H-ZwAttr $st $i
+      $gr = 'A'; if ($r0) { $gr = [string]$r0.grade }
+      [void](H-ZwGroup $st $i $gr)
+    }
+    return [bool]$script:zwRolled
+  }
+  # total stat bonus the zhuwei helpers give the line-up (attr -> value)
+  function H-ZwBenefit($st) {
+    $out = @{}
+    $owned = H-ZwOwned $st
+    for ($idx = 0; $idx -lt 8; $idx++) {
+      $h = [string](H-ZwGet $st 'zwH' $idx)
+      if (-not $h -or ($owned -notcontains $h)) { continue }
+      $r = H-ZwAttr $st $idx
+      if (-not $r) { continue }
+      # slots 5..8 only count when the helper is one of the slot's good heroes (client rule)
+      if ($idx -gt 4) {
+        $g = H-ZwGroup $st $idx ([string]$r.grade)
+        $okg = $false
+        if ($g) { foreach ($gh in @($g.hids)) { if ([string]$gh -eq $h) { $okg = $true; break } } }
+        if (-not $okg) { continue }
+      }
+      $val = 0
+      try {
+        $lv = 1
+        if ([string]$h -eq [string]$st.hero) { $lv = [int]$st.heroLevel } else { $lv = [Math]::Max(1, (H-BagGet $st.hlv $h)) }
+        $oj = (H-HeroJ $h 1 $lv 0 (H-Eids $st $h) (H-EquipBonus $st $h)) | ConvertFrom-Json
+        if ($oj) { $val = [double]$oj.value }
+      } catch {}
+      $inc = [double]$r.increase
+      $a = [string]$r.attr
+      if ($a -eq 'random' -or $a -eq 'hard') { $add = $val * $inc } else { $add = [Math]::Ceiling($val * $inc) }
+      if ((H-Has $r 'addMax') -and $null -ne $r.addMax -and [double]$r.addMax -gt 0 -and $add -gt [double]$r.addMax) { $add = [double]$r.addMax }
+      if (-not $out.ContainsKey($a)) { $out[$a] = 0 }
+      $out[$a] = [double]$out[$a] + $add
+    }
+    return $out
+  }
+  function H-ZwSavedJ($st) {
+    # saved_slots: client indexes it 1-based, so emit [null, slot1, ..., slot8]; empty array if none
+    $parts = @()
+    for ($i = 1; $i -le 8; $i++) {
+      $sn = H-ZwGet $st 'zwS' $i
+      if ($sn) { $parts += (ConvertTo-Json -InputObject $sn -Compress -Depth 5) } else { $parts += 'null' }
+    }
+    while ($parts.Count -gt 1 -and $parts[$parts.Count - 1] -eq 'null') { $parts = @($parts[0..($parts.Count - 2)]) }
+    if ($parts.Count -eq 1 -and $parts[0] -eq 'null') { $parts = @() }
+    if ($parts.Count -gt 0) { $parts = @('null') + $parts }
+    return '[' + ($parts -join ',') + ']'
+  }
+  function H-ZwSlotJ($st, $i) {
+    # one slot object; the client reads slots[i] 1-based and always needs attribute + goodHero
+    $h = [string](H-ZwGet $st 'zwH' $i)
+    $owned = H-ZwOwned $st
+    if ($h -and ($owned -notcontains $h)) { $h = '' }
+    $r = H-ZwAttr $st $i
+    $attrJ = '{"tid":"ZW001","attr":"hp","grade":"C","increase":0}'
+    if ($r) {
+      $attrJ = '{"tid":"' + [string]$r.tid + '","attr":"' + [string]$r.attr + '","grade":"' + [string]$r.grade + '","increase":' + [double]$r.increase
+      if ((H-Has $r 'addMax') -and $null -ne $r.addMax) { $attrJ += ',"addMax":' + [double]$r.addMax }
+      $attrJ += '}'
+    }
+    $gtid = ''; $gdesc = 'str_zhuwei_desc_alla'; $ghJ = ''
+    $gr = 'A'; if ($r) { $gr = [string]$r.grade }
+    $g = H-ZwGroup $st $i $gr
+    if ($g) {
+      $gtid = [string]$g.tid; $gdesc = [string]$g.desc
+      $ghJ = (@($g.hids) | ForEach-Object { '"' + [string]$_ + '"' }) -join ','
+    }
+    return '{"hid":"' + $h + '","actualHid":"' + $h + '","attribute":' + $attrJ + ',"goodHero":{"tid":"' + $gtid + '","desc":"' + $gdesc + '","hids":[' + $ghJ + ']}}'
+  }
+  function H-ZwJ($st) {
+    # the client treats slots[] length as "opened count"; all 8 are open on this server.
+    $cnt = 8
+    if (H-Has $st 'zw') { $cnt = [int]$st.zw }
+    if ($cnt -lt 1) { $cnt = 1 }
+    if ($cnt -gt 8) { $cnt = 8 }
+    $parts = @()
+    for ($i = 0; $i -lt $cnt; $i++) { $parts += (H-ZwSlotJ $st $i) }
+    return '{"slots":[' + ($parts -join ',') + '],"positions":[],"saved_slots":' + (H-ZwSavedJ $st) + '}'
+  }
   function H-SummitJ($st) {
     $rp = 0; if (H-Has $st 'srp') { $rp = [int]$st.srp }
     $ap = 0; if (H-Has $st 'sap') { $ap = [int]$st.sap }
@@ -1645,7 +1895,8 @@ $script:handler = {
     $teamsJ = '[' + $teamJ + ',' + $teamEmpty + ',' + $teamEmpty + ']'
     # zhuwei slots must be an ARRAY OF OBJECTS or empty: a bare null element becomes a Lua userdata
     # and ZhuweiUtil.isHeroInZhuwei() does slot.actualHid -> "attempt to index a userdata value".
-    $zw = '{"slots":[],"positions":[],"saved_slots":[]}'
+    # md.summit.zhuwei is the copy the helper screens read, so it carries the real slots too.
+    $zw = H-ZwJ $st
     return '{"lastRankPoints":' + $rp + ',"rank":0,"rankPoints":' + $rp + ',"attPoints":' + $ap + ',"combatNum":' + $cn + ',"joinNum":' + $jn + ',"recordWinNumAnother":' + $wn + ',"heroes":' + $heroes + ',"heroines":{},"teams":' + $teamsJ + ',"zhuwei":' + $zw + ',"storeItemRecord":{},"lastDbRank":0,"lastUpdateSummitId":0,"lastBonusSummitId":0,"lastNewbieBonusSummitId":0,"dingjiWinNum":0,"dingjiNum":0}'
   }
   # ---- book store ("menpai miji": the summit / formation screens need it) ----
@@ -1901,11 +2152,15 @@ $script:handler = {
   try {
     while ($true) {
       $lh = H-Read 4
-      $len = ($lh[0] -shl 24) -bor ($lh[1] -shl 16) -bor ($lh[2] -shl 8) -bor $lh[3]
+      # NOTE: the header bytes are [byte], and PowerShell's -shl on a byte truncates the
+      # result back to one byte (0x24 -shl 8 = 0), so frame lengths/numbers must be built
+      # with integer multiplication - otherwise every frame over 255 bytes is misparsed.
+      $len = [int]$lh[0] * 16777216 + [int]$lh[1] * 65536 + [int]$lh[2] * 256 + [int]$lh[3]
+      if ($len -eq 0) { continue }   # zero-length frame: the client's keep-alive ping
       if ($len -lt 11 -or $len -gt 1048576) { throw "bad length $len" }
       $rest = H-Read ($len - 4)
-      $number = ($rest[0] -shl 24) -bor ($rest[1] -shl 16) -bor ($rest[2] -shl 8) -bor $rest[3]
-      $type = ($rest[4] -shl 8) -bor $rest[5]
+      $number = [int]$rest[0] * 16777216 + [int]$rest[1] * 65536 + [int]$rest[2] * 256 + [int]$rest[3]
+      $type = [int]$rest[4] * 256 + [int]$rest[5]
       $enc = $rest[6]
       $raw = $rest[7..($rest.Length - 1)]
       $json = ''
@@ -1941,6 +2196,7 @@ $script:handler = {
         58 { if ($rawJson -notmatch '"eid"' -and $rawJson -notmatch '"hid"') { $type = 314 } } # else 58 = rpcWearEquip
         59 { if ($rawJson -match '"swap"') { $type = 315 } }       # else 59 = rpcTakeOffEquip
         112 { $type = 368 }                                    # rpcSetSlots2 (368 & 0xFF)
+        0 { if ($rawJson -match '"index"') { $type = 256 } }   # rpcRestoreZhuweiSlot (256 & 0xFF)
       }
       # --------------------------------------------------------------------------------------
 
@@ -1973,9 +2229,20 @@ $script:handler = {
         $camps = H-Camps $st $now
         $heroesJ = '[]'; $slotsJ = ''; $slots2J = ''
         if ($st.hero) {
+          # heroes with no awake yuanfen are unfinished placeholders: hide them from the list, but
+          # keep anyone actually in use (line-up / second line-up / zhuwei) so nothing breaks
+          $useH = @()
+          foreach ($x in @($st.slots)) { if ($x) { $useH += [string]$x } }
+          if ($st.PSObject.Properties.Name -contains 'slots2' -and $st.slots2) { foreach ($x in @($st.slots2)) { if ($x) { $useH += [string]$x } } }
+          for ($zi = 0; $zi -lt 8; $zi++) { $zv = [string](H-ZwGet $st 'zwH' $zi); if ($zv) { $useH += $zv } }
           $hParts = @('"' + $st.hero + '":' + (H-Hero $st))
           $xi = 0
-          foreach ($x in @($st.xheroes)) { if ($x) { $hParts += ('"' + $x + '":' + (H-HeroX $x $xi)); $xi++ } }
+          foreach ($x in @($st.xheroes)) {
+            if ($x) {
+              if ((-not (H-HasAwakeMarriage $x)) -and ($useH -notcontains [string]$x)) { $xi++; continue }
+              $hParts += ('"' + $x + '":' + (H-HeroX $x $xi)); $xi++
+            }
+          }
           $heroesJ = '{' + ($hParts -join ',') + '}'
           $slotsJ = ',"slots":' + (H-SlotsJ (H-Slots $st))
           if ($st.PSObject.Properties.Name -contains 'slots2' -and $st.slots2) { $slots2J = ',"slots2":' + (H-SlotsJ @($st.slots2)) }
@@ -3569,7 +3836,7 @@ $script:handler = {
         H-Log "arena rivals: top10=$($t10j.Count) normal=$($norj.Count) me=$($bd.me)"
       }
       if ($type -eq 137) {
-        # rpcArenaCombat: fight the chosen rival, always win. Currencies are not touched here
+        # rpcArenaCombat: fight the chosen rival with a real simulation (H-ArenaReplay). Currencies are not touched here
         # (the save pins them on load and the replies carry the constants) - only wins/clashes,
         # our rank and the fight log change.
         # The request shape varies: sometimes {enemyId, data}, sometimes only the rival object
@@ -3601,14 +3868,26 @@ $script:handler = {
         $rep = H-ArenaReplay $st ([string]$rival.id)
         $gain = [int](20 + $rng.Next(30))
         if ($script:simWin -eq 0) { $gain = 0 }
-        $aw = 0; if (H-Has $st 'awn') { $aw = [int]$st.awn }
-        H-Prop $st 'awn' ($aw + 1)
+        # win/loss counters follow the simulated result (only a win is a win)
+        if ($script:simWin -ne 0) {
+          $aw = 0; if (H-Has $st 'awn') { $aw = [int]$st.awn }
+          H-Prop $st 'awn' ($aw + 1)
+        } else {
+          $al = 0; if (H-Has $st 'als') { $al = [int]$st.als }
+          H-Prop $st 'als' ($al + 1)
+        }
         $atf = 0; if (H-Has $st 'atf') { $atf = [int]$st.atf }
         H-Prop $st 'atf' ($atf + 1)
-        # beating someone above us takes their place (they and everyone between slide down one)
+        # a win returns reputation; the arena rank follows the reputation board
+        $bd0 = H-ArenaBoard $st
+        $oldMe = [int]$bd0.me
+        if ($gain -gt 0) {
+          $sw0 = 0; if (H-Has $st 'shengwang') { $sw0 = [int64]$st.shengwang }
+          H-Prop $st 'shengwang' ($sw0 + [int64]$gain)
+          H-Log "arena reputation +$gain -> $($sw0 + [int64]$gain)"
+        }
         $bd = H-ArenaBoard $st
-        $oldMe = [int]$bd.me; $newMe = $oldMe
-        if ($script:simWin -eq 1) { foreach ($x in $bd.rows) { if (([string]$x.r.id -eq [string]$rival.id) -and ([int]$x.pos -lt $oldMe)) { $newMe = [int]$x.pos } } }
+        $newMe = [int]$bd.me
         H-Prop $st 'rk' ($newMe - 1)
         $hr = $newMe - 1; if ((H-Has $st 'hrk') -and ([int]$st.hrk -lt $hr)) { $hr = [int]$st.hrk }
         H-Prop $st 'hrk' $hr
@@ -3638,7 +3917,8 @@ $script:handler = {
         $st = H-Load
         $bd = H-ArenaBoard $st
         $me = [int]$bd.me
-        $selfRow = '{"arenaRank":' + $me + ',"rank":' + $me + ',"name":"\u65e0\u540d\u4fa0\u5ba2","mainHero":"' + [string]$st.hero + '","main_hero_awaked":false,"vipLevel":26,"arenaLevel":1,"arenaExp":0,"arenaLastRank":' + $me + ',"score":10000000000,"id":"ME","level":' + [int]$st.heroLevel + ',"isSelf":true}'
+        $swj = 0; if (H-Has $st 'shengwang') { $swj = [int64]$st.shengwang }
+        $selfRow = '{"arenaRank":' + $me + ',"rank":' + $me + ',"name":"\u65e0\u540d\u4fa0\u5ba2","mainHero":"' + [string]$st.hero + '","main_hero_awaked":false,"vipLevel":26,"arenaLevel":1,"arenaExp":0,"arenaLastRank":' + $me + ',"score":' + $swj + ',"id":"ME","level":' + [int]$st.level + ',"isSelf":true}'
         $rows = @(); $done = $false
         foreach ($x in $bd.rows) {
           if (-not $done -and [int]$x.pos -gt $me) { $rows += $selfRow; $done = $true }
@@ -4273,51 +4553,110 @@ $script:handler = {
         $resp = '{"success":true,"slots":' + (H-SlotsJ $st.slots) + ',"heroes":[' + ($hl55 -join ',') + '],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         H-Log "set slots -> $(H-SlotsJ $st.slots)"
       }
-      if ($type -eq 178 -and $json -match '"index"') {
-        # rpcBuyZhuweiSlot {index}: extend the opened slot list
+      if ($type -eq 176 -and $json -match '"index"') {
+        # rpcResetZhuweiSlot {index 0-based, tid=item}: reroll this slot's attribute, eat one item
         $st = H-Load
-        $idx = 0
-        try { $rq = $json | ConvertFrom-Json; if (H-Has $rq 'index') { $idx = [int]$rq.index + 1 } } catch {}
-        $cur = 8
-        if ($st.PSObject.Properties.Name -contains 'zw' -and $st.zw) { $cur = [int]$st.zw }
-        if ($idx -gt $cur) { $cur = $idx }
-        $st | Add-Member -NotePropertyName zw -NotePropertyValue $cur -Force
+        $i9 = ''; $t9 = ''
+        try {
+          $rq = $json | ConvertFrom-Json
+          $i9 = [string]([int]$rq.index)
+          if (H-Has $rq 'tid') { $t9 = [string]$rq.tid }
+          H-ZwPut $st 'zwA' ([int]$rq.index) $null
+          if ($t9 -and (H-BagGet $st.items $t9) -gt 0) { H-BagSet $st.items $t9 ((H-BagGet $st.items $t9) - 1) }
+        } catch {}
+        $zj = H-ZwJ $st
         H-Save $st
-        $resp = '{"success":true,"chief":' + (H-Chief $st) + ',"zhuwei":' + (H-ZwJ $st) + ',"heroes":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
-        H-Log "buy zhuwei slot -> $idx open=$cur"
+        $resp = '{"success":true,"chief":' + (H-Chief $st) + ',"zhuwei":' + $zj + ',"heroes":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        H-Log "reset zhuwei slot attr index=$i9 item=$t9"
+      }
+      if ($type -eq 237 -and $json -match '"index"') {
+        # rpcResetZhuweiHeroSlot {index 0-based, tid=item}: reroll this slot's good-hero group
+        $st = H-Load
+        $i9 = ''; $t9 = ''
+        try {
+          $rq = $json | ConvertFrom-Json
+          $i9 = [string]([int]$rq.index)
+          if (H-Has $rq 'tid') { $t9 = [string]$rq.tid }
+          H-ZwPut $st 'zwG' ([int]$rq.index) $null
+          if ($t9 -and (H-BagGet $st.items $t9) -gt 0) { H-BagSet $st.items $t9 ((H-BagGet $st.items $t9) - 1) }
+        } catch {}
+        $zj = H-ZwJ $st
+        H-Save $st
+        $resp = '{"success":true,"chief":' + (H-Chief $st) + ',"zhuwei":' + $zj + ',"heroes":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        H-Log "reset zhuwei hero slot index=$i9 item=$t9"
       }
       if ($type -eq 177) {
-        # rpcResetZhuweiHeroSlot: nothing to reset (all open), just acknowledge with the model
+        # rpcBuyZhuweiSlot {}: all 8 are open, acknowledge with the model
         $st = H-Load
-        $resp = '{"success":true,"chief":' + (H-Chief $st) + ',"zhuwei":' + (H-ZwJ $st) + ',"heroes":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $resp = '{"success":true,"chief":' + (H-Chief $st) + ',"zhuwei":' + $zj + ',"heroes":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
       }
-      if ($type -eq 179 -and $json -match '"index"') {
-        # remove zhuwei hero at index
-        $st = H-Load
-        try {
-          $rq = $json | ConvertFrom-Json; $i9 = [string]([int]$rq.index)
-          if ($st.PSObject.Properties.Name -contains 'zwH' -and $st.zwH) { $st.zwH.PSObject.Properties.Remove($i9) }
-        } catch {}
-        H-Save $st
-        $resp = '{"success":true,"zhuwei":' + (H-ZwJ $st) + ',"heroes":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
-        H-Log "remove zhuwei hero index=$i9"
-      }
-      if ($type -eq 180 -and $json -match '"index"') {
-        # set zhuwei hero at index
+      if ($type -eq 178 -and $json -match '"index"') {
+        # rpcSetZhuweiHero {index 0-based, hid}: put a support hero into the slot
         $st = H-Load
         $hj9 = ''
         try {
           $rq = $json | ConvertFrom-Json; $i9 = [string]([int]$rq.index)
           $h9 = ''
           if (H-Has $rq 'hid') { $h9 = [string]$rq.hid }
-          if (-not ($st.PSObject.Properties.Name -contains 'zwH') -or -not $st.zwH) { $st | Add-Member -NotePropertyName zwH -NotePropertyValue ([pscustomobject]@{}) -Force }
-          $st.zwH | Add-Member -NotePropertyName $i9 -NotePropertyValue $h9 -Force
+          H-ZwPut $st 'zwH' ([int]$rq.index) $(if ($h9) { $h9 } else { $null })
           if ($h9) { $hj9 = H-HeroAny $st $h9 }
         } catch {}
+        $zj = H-ZwJ $st
         H-Save $st
         $hv = '[]'; if ($hj9) { $hv = '[' + $hj9 + ']' }
-        $resp = '{"success":true,"zhuwei":' + (H-ZwJ $st) + ',"heroes":' + $hv + ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $resp = '{"success":true,"zhuwei":' + $zj + ',"heroes":' + $hv + ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         H-Log "set zhuwei hero index=$i9 hid=$h9"
+      }
+      if ($type -eq 179 -and $json -match '"index"') {
+        # rpcRemoveZhuweiHero {index 0-based}: take the helper out (the slot keeps its rolls)
+        $st = H-Load
+        try {
+          $rq = $json | ConvertFrom-Json; $i9 = [string]([int]$rq.index)
+          H-ZwPut $st 'zwH' ([int]$rq.index) $null
+        } catch {}
+        $zj = H-ZwJ $st
+        H-Save $st
+        $resp = '{"success":true,"zhuwei":' + $zj + ',"heroes":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        H-Log "remove zhuwei hero index=$i9"
+      }
+      if ($type -eq 255 -and $json -match '"index"') {
+        # rpcSaveZhuweiSlot {index 1-based}: remember this slot's current rolls as the saved one
+        $st = H-Load
+        $i9 = '1'
+        try {
+          $rq = $json | ConvertFrom-Json; $i9 = [string]([int]$rq.index)
+          $si = [int]$rq.index - 1
+          $r0 = H-ZwAttr $st $si
+          $gr = 'A'; if ($r0) { $gr = [string]$r0.grade }
+          $g0 = H-ZwGroup $st $si $gr
+          $h0 = [string](H-ZwGet $st 'zwH' $si)
+          $snap = [pscustomobject]@{ hid = $h0; attribute = $r0; goodHero = $null }
+          if ($g0) { $snap.goodHero = [pscustomobject]@{ tid = [string]$g0.tid; desc = [string]$g0.desc; hids = @($g0.hids) } }
+          H-ZwPut $st 'zwS' ([int]$rq.index) $snap
+        } catch {}
+        $zj = H-ZwJ $st
+        H-Save $st
+        $resp = '{"success":true,"zhuwei":' + $zj + ',"saved_slots":' + (H-ZwSavedJ $st) + ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        H-Log "save zhuwei slot index=$i9"
+      }
+      if ($type -eq 256 -and $json -match '"index"') {
+        # rpcRestoreZhuweiSlot {index 1-based}: put the saved rolls back
+        $st = H-Load
+        $i9 = '1'
+        try {
+          $rq = $json | ConvertFrom-Json; $i9 = [string]([int]$rq.index)
+          $si = [int]$rq.index - 1
+          $sn = H-ZwGet $st 'zwS' ([int]$rq.index)
+          if ($sn) {
+            if ($sn.attribute) { H-ZwPut $st 'zwA' $si $sn.attribute }
+            if ($sn.goodHero) { H-ZwPut $st 'zwG' $si ([string]$sn.goodHero.tid) }
+            if ($sn.hid) { H-ZwPut $st 'zwH' $si ([string]$sn.hid) } else { H-ZwPut $st 'zwH' $si $null }
+          }
+        } catch {}
+        $zj = H-ZwJ $st
+        H-Save $st
+        $resp = '{"success":true,"zhuwei":' + $zj + ',"heroes":[],"saved_slots":' + (H-ZwSavedJ $st) + ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        H-Log "restore zhuwei slot index=$i9"
       }
       if ($type -eq 368 -and $json -match '"slots2"') {
         # rpcSetSlots2 {slots2:[hid|null,...]}: the second line-up

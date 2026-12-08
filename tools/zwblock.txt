@@ -1,0 +1,187 @@
+  # ---- zhuwei ("xiaohuoban"): support heroes that never deploy ----
+  # Each of the 8 slots carries its own rolled attribute (cfg zhuwei.attributes for slots 1-4,
+  # zhuwei.sky_attributes[slot] for 5-8) and a "good hero" group (cfg zhuwei.heroes); both are
+  # rolled once and kept in the save as 8-element arrays (zwA / zwG, zwH = placed helper tid).
+  # The reset items reroll them (RPC 176 / 237). Helpers count as line-up members for yuanfen
+  # (H-MarriageOn) and lend the whole line-up a stat bonus (H-ZwBenefit).
+  function H-ZwGet($st, $name, $i) {
+    # slot field read: current saves use an 8-element array; an old object map still reads fine
+    if (-not (H-Has $st $name)) { return $null }
+    $v = $st.$name
+    $idx = [int]$i
+    if ($v -is [array]) { if ($idx -ge 0 -and $idx -lt $v.Count) { return $v[$idx] }; return $null }
+    $k = [string]$idx
+    if ($v -and ($v.PSObject.Properties.Name -contains $k)) { return $v.$k }
+    return $null
+  }
+  function H-ZwPut($st, $name, $i, $val) {
+    # slot field write into an 8-element array (created on demand)
+    $idx = [int]$i
+    $arr = $null
+    if (H-Has $st $name -and ($st.$name -is [array])) { $arr = $st.$name }
+    if (-not $arr -or $arr.Count -lt 8) {
+      $arr2 = New-Object object[] 8
+      if (H-Has $st $name) {
+        $old = $st.$name
+        for ($j = 0; $j -lt 8; $j++) {
+          if ($old -is [array]) { if ($j -lt $old.Count) { $arr2[$j] = $old[$j] } }
+          elseif ($old -and ($old.PSObject.Properties.Name -contains ([string]$j))) { $arr2[$j] = $old.([string]$j) }
+        }
+      }
+      $st | Add-Member -NotePropertyName $name -NotePropertyValue $arr2 -Force
+      $arr = $st.$name
+    }
+    $arr[$idx] = $val
+  }
+  function H-ZwOwned($st) {
+    $o = @()
+    if ($st.PSObject.Properties.Name -contains 'hero' -and $st.hero) { $o += [string]$st.hero }
+    if ($st.PSObject.Properties.Name -contains 'xheroes') { foreach ($x in @($st.xheroes)) { if ($x) { $o += [string]$x } } }
+    return , $o
+  }
+  function H-ZwPick($rows) {
+    # weighted pick (cfg "weight", default 100)
+    $rs = @($rows | Where-Object { $_ })
+    if ($rs.Count -eq 0) { return $null }
+    $tot = 0.0
+    foreach ($r in $rs) { $w = 100.0; if (H-Has $r 'weight') { $w = [double]$r.weight }; if ($w -lt 0.001) { $w = 100.0 }; $tot += $w }
+    $x = $zwRnd.NextDouble() * $tot
+    foreach ($r in $rs) { $w = 100.0; if (H-Has $r 'weight') { $w = [double]$r.weight }; if ($w -lt 0.001) { $w = 100.0 }; $x -= $w; if ($x -le 0) { return $r } }
+    return $rs[$rs.Count - 1]
+  }
+  function H-ZwSlotRows($i) {
+    # slots 1..4 roll from zhuwei.attributes; slots 5..8 from zhuwei.sky_attributes[slot index]
+    if ([int]$i -lt 4) {
+      if (-not $zwCfg.ContainsKey('attrs')) { $zwCfg['attrs'] = @(H-CfgRow 'zhuwei' 'attributes') }
+      return @($zwCfg['attrs'])
+    }
+    if (-not $zwCfg.ContainsKey('sky')) { $zwCfg['sky'] = H-CfgRow 'zhuwei' 'sky_attributes' }
+    $sky = $zwCfg['sky']
+    $k = [string][int]$i
+    if ($sky -and ($sky.PSObject.Properties.Name -contains $k)) { return @($sky.$k) }
+    return @()
+  }
+  function H-ZwHeroRows() {
+    if (-not $zwCfg.ContainsKey('heroes')) { $zwCfg['heroes'] = @(H-CfgRow 'zhuwei' 'heroes') }
+    return @($zwCfg['heroes'])
+  }
+  function H-ZwGroupRow($tid) {
+    foreach ($g in (H-ZwHeroRows)) { if ($g -and [string]$g.tid -eq [string]$tid) { return $g } }
+    return $null
+  }
+  function H-ZwAttr($st, $i) {
+    # one stable rolled attribute per slot, kept in st.zwA[i]
+    $row0 = H-ZwGet $st 'zwA' $i
+    if ($row0 -and (H-Has $row0 'attr') -and [string]$row0.attr) { return $row0 }
+    $pick = H-ZwPick (H-ZwSlotRows $i)
+    if (-not $pick) { return $null }
+    $am = $null; if (H-Has $pick 'addMax') { $am = $pick.addMax }
+    $row = [pscustomobject]@{ tid = [string]$pick.tid; attr = [string]$pick.attr; grade = [string]$pick.grade; increase = [double]$pick.increase; addMax = $am }
+    H-ZwPut $st 'zwA' $i $row
+    $script:zwRolled = $true
+    return $row
+  }
+  function H-ZwGroup($st, $i, $grade) {
+    # the slot's "good hero" group (cfg zhuwei.heroes), kept in st.zwG[i]
+    $g1 = H-ZwGroupRow ([string](H-ZwGet $st 'zwG' $i))
+    if ($g1) { return $g1 }
+    $pick = $null
+    if ([int]$i -lt 4) {
+      # drum slots: the whole grade counts, so the "good" list is the grade group
+      $gt = 'HZS901'; if ([string]$grade -eq 'B') { $gt = 'HZS902' } elseif ([string]$grade -eq 'C') { $gt = 'HZS903' } elseif ([string]$grade -eq 'D') { $gt = 'HZS904' }
+      $pick = H-ZwGroupRow $gt
+    }
+    if (-not $pick) {
+      # sky slots: one designated helper hero (the per-hero HZS groups)
+      $one = @(); foreach ($g2 in (H-ZwHeroRows)) { if ($g2 -and @($g2.hids).Count -eq 1) { $one += $g2 } }
+      $pick = H-ZwPick $one
+    }
+    if (-not $pick) { return $null }
+    H-ZwPut $st 'zwG' $i ([string]$pick.tid)
+    $script:zwRolled = $true
+    return $pick
+  }
+  function H-ZwEnsure($st) {
+    # roll every slot once so the helper screens have something to show from the first login
+    $script:zwRolled = $false
+    for ($i = 0; $i -lt 8; $i++) {
+      $r0 = H-ZwAttr $st $i
+      $gr = 'A'; if ($r0) { $gr = [string]$r0.grade }
+      [void](H-ZwGroup $st $i $gr)
+    }
+    return [bool]$script:zwRolled
+  }
+  # total stat bonus the zhuwei helpers give the line-up (attr -> value)
+  function H-ZwBenefit($st) {
+    $out = @{}
+    $owned = H-ZwOwned $st
+    for ($idx = 0; $idx -lt 8; $idx++) {
+      $h = [string](H-ZwGet $st 'zwH' $idx)
+      if (-not $h -or ($owned -notcontains $h)) { continue }
+      $r = H-ZwAttr $st $idx
+      if (-not $r) { continue }
+      # slots 5..8 only count when the helper is one of the slot's good heroes (client rule)
+      if ($idx -gt 4) {
+        $g = H-ZwGroup $st $idx ([string]$r.grade)
+        $okg = $false
+        if ($g) { foreach ($gh in @($g.hids)) { if ([string]$gh -eq $h) { $okg = $true; break } } }
+        if (-not $okg) { continue }
+      }
+      $val = 0
+      try {
+        $lv = 1
+        if ([string]$h -eq [string]$st.hero) { $lv = [int]$st.heroLevel } else { $lv = [Math]::Max(1, (H-BagGet $st.hlv $h)) }
+        $oj = (H-HeroJ $h 1 $lv 0 (H-Eids $st $h) (H-EquipBonus $st $h)) | ConvertFrom-Json
+        if ($oj) { $val = [double]$oj.value }
+      } catch {}
+      $inc = [double]$r.increase
+      $a = [string]$r.attr
+      if ($a -eq 'random' -or $a -eq 'hard') { $add = $val * $inc } else { $add = [Math]::Ceiling($val * $inc) }
+      if ((H-Has $r 'addMax') -and $null -ne $r.addMax -and [double]$r.addMax -gt 0 -and $add -gt [double]$r.addMax) { $add = [double]$r.addMax }
+      if (-not $out.ContainsKey($a)) { $out[$a] = 0 }
+      $out[$a] = [double]$out[$a] + $add
+    }
+    return $out
+  }
+  function H-ZwSavedJ($st) {
+    # saved_slots: client indexes it 1-based, so emit [null, slot1, ..., slot8]; empty array if none
+    $parts = @()
+    for ($i = 1; $i -le 8; $i++) {
+      $sn = H-ZwGet $st 'zwS' $i
+      if ($sn) { $parts += (ConvertTo-Json -InputObject $sn -Compress -Depth 5) } else { $parts += 'null' }
+    }
+    while ($parts.Count -gt 0 -and $parts[$parts.Count - 1] -eq 'null') { $parts = @($parts[0..($parts.Count - 2)]) }
+    if ($parts.Count -gt 0) { $parts = @('null') + $parts }
+    return '[' + ($parts -join ',') + ']'
+  }
+  function H-ZwSlotJ($st, $i) {
+    # one slot object; the client reads slots[i] 1-based and always needs attribute + goodHero
+    $h = [string](H-ZwGet $st 'zwH' $i)
+    $owned = H-ZwOwned $st
+    if ($h -and ($owned -notcontains $h)) { $h = '' }
+    $r = H-ZwAttr $st $i
+    $attrJ = '{"tid":"ZW001","attr":"hp","grade":"C","increase":0}'
+    if ($r) {
+      $attrJ = '{"tid":"' + [string]$r.tid + '","attr":"' + [string]$r.attr + '","grade":"' + [string]$r.grade + '","increase":' + [double]$r.increase
+      if ((H-Has $r 'addMax') -and $null -ne $r.addMax) { $attrJ += ',"addMax":' + [double]$r.addMax }
+      $attrJ += '}'
+    }
+    $gtid = ''; $gdesc = 'str_zhuwei_desc_alla'; $ghJ = ''
+    $gr = 'A'; if ($r) { $gr = [string]$r.grade }
+    $g = H-ZwGroup $st $i $gr
+    if ($g) {
+      $gtid = [string]$g.tid; $gdesc = [string]$g.desc
+      $ghJ = (@($g.hids) | ForEach-Object { '"' + [string]$_ + '"' }) -join ','
+    }
+    return '{"hid":"' + $h + '","actualHid":"' + $h + '","attribute":' + $attrJ + ',"goodHero":{"tid":"' + $gtid + '","desc":"' + $gdesc + '","hids":[' + $ghJ + ']}}'
+  }
+  function H-ZwJ($st) {
+    # the client treats slots[] length as "opened count"; all 8 are open on this server.
+    $cnt = 8
+    if (H-Has $st 'zw') { $cnt = [int]$st.zw }
+    if ($cnt -lt 1) { $cnt = 1 }
+    if ($cnt -gt 8) { $cnt = 8 }
+    $parts = @()
+    for ($i = 0; $i -lt $cnt; $i++) { $parts += (H-ZwSlotJ $st $i) }
+    return '{"slots":[' + ($parts -join ',') + '],"positions":[],"saved_slots":' + (H-ZwSavedJ $st) + '}'
+  }
