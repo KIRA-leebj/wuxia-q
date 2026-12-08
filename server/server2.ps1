@@ -1200,21 +1200,26 @@ $script:handler = {
         if ($ahp -le 0) { continue }
         $tg = H-PickTarget $bt $hpNow $a
         if (-not $tg) { break }
-        # Which skill to attempt: first a weighted draw over the unit's active skills, then one roll
-        # against that skill's own release rate (skills.weight, or the hero's skillWeight override)
-        # plus the skill-release probability earned by special training (skill_add_rate, points).
+        # Which skill to attempt: every active skill gets its own independent release roll
+        # (skills.weight is the release percentage, 15 = 15%), tried in random order, and the
+        # first one that succeeds is used. skill_add_rate raises every roll; tuxi only round 1.
+        # (An earlier version drew one skill by weight and then rolled its weight again, which
+        # squared every release rate; do not go back to that.)
         $kind = 'normal'; $skUse = $null
         $skl = @($a.skl | Where-Object { $_ })
         if ($skl.Count -gt 0) {
-          $tot = 0; foreach ($sk in $skl) { $tot += [int][Math]::Max(1, [double]$sk.w) }
-          $r = $rng.Next([Math]::Max(1, $tot))
-          foreach ($sk in $skl) { $r -= [int][Math]::Max(1, [double]$sk.w); if ($r -lt 0) { $skUse = $sk; break } }
-          if (-not $skUse) { $skUse = $skl[0] }
-          $rel = [double]$skUse.w + [double]$a.sar
-          if ($r -eq 1 -and [double]$a.tuxi -gt 0) { $rel = $rel + ([double]$a.tuxi / 100.0) }
-          if ($rel -gt 100.0) { $rel = 100.0 }
-          if ($rel -lt 5.0) { $rel = 5.0 }
-          if (($rng.NextDouble() * 100.0) -lt $rel) { $kind = [string]$skUse.tid }
+          $skn = $skl.Count
+          $skOrd = @(); for ($k = 0; $k -lt $skn; $k++) { $skOrd += $k }
+          for ($k = $skn - 1; $k -gt 0; $k--) { $jx = $rng.Next($k + 1); $tmv = $skOrd[$k]; $skOrd[$k] = $skOrd[$jx]; $skOrd[$jx] = $tmv }
+          foreach ($k in $skOrd) {
+            $sk = $skl[$k]
+            $rel = [double]$sk.w + [double]$a.sar
+            if ($r -eq 1 -and [double]$a.tuxi -gt 0) { $rel = $rel + ([double]$a.tuxi / 100.0) }
+            if ($rel -gt 100.0) { $rel = 100.0 }
+            if ($rel -lt 5.0) { $rel = 5.0 }
+            if (($rng.NextDouble() * 100.0) -lt $rel) { $skUse = $sk; break }
+          }
+          if ($skUse) { $kind = [string]$skUse.tid }
         }
         # Targets. A normal attack hits the enemy picked above; a skill covers every enemy its
         # configured range reaches: single = one, all = everyone, sweep = its own row,
@@ -1247,7 +1252,7 @@ $script:handler = {
         if ($critRate -lt 0.0) { $critRate = 0.0 }
         $crit = '0'; $mult = 1.0
         if (($rng.NextDouble() * 100.0) -lt $critRate) {
-          $crit = '1'; $mult = 1.5 + ((H-StatPct $a.cm $a.lv) / 100.0)
+          $crit = '1'; $mult = 1.5 + ((H-StatPct $a.cm $a.lv) / 1.8 / 100.0)
         }
         $kindJ = '"normal"'
         if ($kind -ne 'normal') { $kindJ = '"' + $kind + '"' }
@@ -1287,7 +1292,9 @@ $script:handler = {
           } else {
             # skill: weighted ap/mp/dex mix by the skill ratios, scaled by power and the all-skill
             # damage bonus, then reduced by the difference in internal energy of the two sides
-            $wAtk = ($a.ap * [double]$skUse.rap + $a.mp * [double]$skUse.rmp + $a.dex * [double]$skUse.rdex) / 10.0
+            $rsum = [double]$skUse.rap + [double]$skUse.rmp + [double]$skUse.rdex
+            if ($rsum -le 0) { $rsum = 10.0 }
+            $wAtk = ($a.ap * [double]$skUse.rap + $a.mp * [double]$skUse.rmp + $a.dex * [double]$skUse.rdex) / $rsum
             $dmg = $wAtk * ([double]$skUse.power / 100.0) * (1.0 + ([double]$a.sap / 100.0)) * (0.9 + 0.2 * $rng.NextDouble())
             $dmg = $dmg - (([double]$t2.mp - [double]$a.mp) * 0.5)
             if ($dmg -lt ($wAtk * 0.1)) { $dmg = $wAtk * 0.1 }
@@ -3405,46 +3412,9 @@ $script:handler = {
         }
         # every deployed hero gets the hero exp and levels up on the cfg thresholds (capped by chief level)
         $slots = H-Slots $st
-        $heroUps = @{}
-        foreach ($s in $slots) { if ($s) { $heroUps[$s] = (H-AddHeroExp $st $s $addHeroExp) } }
-        $key = $zid + '|' + $lid + '|3'
-        if (@($st.levels) -notcontains $key) { $st.levels = @($st.levels) + $key }
-        $drop = '"credits":{"tid":"IM002","count":' + $addCredits + '}'
-        $dropLog = "credits+$addCredits coins+$addCoins exp+$addExp heroExp+$addHeroExp"
-        if ($equipTids -and $equipTids.Count -gt 0 -and $rnd.Next(100) -lt 60) {
-          # grade letter: D common ... A rare
-          $roll = $rnd.Next(100)
-          $g = 'D'; $attr = $rnd.Next(10, 31)
-          if ($roll -ge 50) { $g = 'C'; $attr = $rnd.Next(25, 61) }
-          if ($roll -ge 80) { $g = 'B'; $attr = $rnd.Next(50, 101) }
-          if ($roll -ge 95) { $g = 'A'; $attr = $rnd.Next(90, 181) }
-          $pool = @($equipTids | Where-Object { $_.Substring(1, 1) -eq $g })
-          if ($pool.Count -eq 0) { $pool = @($equipTids) }
-          # real cfg numbers for the dropped equip
-          $eq = H-NewEquip $st ($pool[$rnd.Next($pool.Count)])
-          $drop = $drop + ',"equip":' + (H-Equip $eq)
-          $dropLog = $dropLog + " equip=$($eq.tid)($($eq.id))"
-        }
-        H-Save $st
-        $heroJ = '{}'; $heroExpsJ = '[]'; $lvHeroJ = '[]'
-        if ($st.hero) {
-          # heroExps / levelUpHeroes are indexed by slot position, updatedHeroes is keyed by tid
-          $up = @(); $ex = @(); $lu = @(); $lvLog = @()
-          foreach ($s in $slots) {
-            if ($s) {
-              $hj = H-HeroAny $st $s
-              $up += ('"' + $s + '":' + $hj)
-              $ex += [string]$addHeroExp
-              if ($heroUps[$s] -gt 0) { $lu += $hj; $lvLog += "$s+$($heroUps[$s])" } else { $lu += 'null' }
-            } else { $ex += '0'; $lu += 'null' }
-          }
-          $heroJ = '{' + ($up -join ',') + '}'
-          $heroExpsJ = '[' + ($ex -join ',') + ']'
-          $lvHeroJ = '[' + ($lu -join ',') + ']'
-          $dropLog = $dropLog + " slots=" + (($slots | Where-Object { $_ }) -join ',') + " heroUps=" + ($lvLog -join ',')
-        }
-        $camp = '{"tid":"' + $zid + '","levels":{"' + $lid + '":{"tid":"' + $lid + '","rating":3,"lastTime":' + $now + ',"numLeft":99}},"tiliEaten":{}}'
         # ---- battle display: units sorted by dex each round, random normal attack vs skill ----
+        # run the simulation before any reward is recorded: a loss must not complete the level,
+        # hand out 3 stars or advance the campaign
         $bt = @()
         for ($bi = 0; $bi -lt 7; $bi++) {
           $t = $slots[$bi]
@@ -3508,7 +3478,52 @@ $script:handler = {
         $roundsStr = H-SimBattle $bt
         $simWin = [int]$script:simWin
         $hhJ = H-BattleHeroes $bt
-        $resp = '{"success":true,"win":' + $simWin + ',"star":3,"chiefBonus":{"coins":' + $addCoins + ',"exp":' + $addExp + '},"chief":' + (H-Chief $st) + ',"chiefLevelUp":' + $chiefUp + ',"updatedHeroes":' + $heroJ + ',"heroExps":' + $heroExpsJ + ',"levelUpHeroes":' + $lvHeroJ + ',"enemyName":"str_' + $lid + '_name",' + $hhJ + ',"neiliHeroes":[[],[]],"rounds":' + $roundsStr + ',"campaign":' + $camp + ',"campaignRaidsNum":10,"bonus":[{' + $drop + '}],"str_bonus":[],"teaching":[],"combatNum":1,"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $heroUps = @{}
+        foreach ($s in $slots) { if ($s) { $heroUps[$s] = (H-AddHeroExp $st $s $addHeroExp) } }
+        # only a win completes the level (the key is what the campaign screen reads for stars);
+        # a loss still keeps the fight exp / coins and drops, but records no progress
+        $star = 0
+        if ($simWin -eq 1) {
+          $star = 3
+          $key = $zid + '|' + $lid + '|3'
+          if (@($st.levels) -notcontains $key) { $st.levels = @($st.levels) + $key }
+        }
+        $drop = '"credits":{"tid":"IM002","count":' + $addCredits + '}'
+        $dropLog = "credits+$addCredits coins+$addCoins exp+$addExp heroExp+$addHeroExp"
+        if ($equipTids -and $equipTids.Count -gt 0 -and $rnd.Next(100) -lt 60) {
+          # grade letter: D common ... A rare
+          $roll = $rnd.Next(100)
+          $g = 'D'; $attr = $rnd.Next(10, 31)
+          if ($roll -ge 50) { $g = 'C'; $attr = $rnd.Next(25, 61) }
+          if ($roll -ge 80) { $g = 'B'; $attr = $rnd.Next(50, 101) }
+          if ($roll -ge 95) { $g = 'A'; $attr = $rnd.Next(90, 181) }
+          $pool = @($equipTids | Where-Object { $_.Substring(1, 1) -eq $g })
+          if ($pool.Count -eq 0) { $pool = @($equipTids) }
+          # real cfg numbers for the dropped equip
+          $eq = H-NewEquip $st ($pool[$rnd.Next($pool.Count)])
+          $drop = $drop + ',"equip":' + (H-Equip $eq)
+          $dropLog = $dropLog + " equip=$($eq.tid)($($eq.id))"
+        }
+        H-Save $st
+        $heroJ = '{}'; $heroExpsJ = '[]'; $lvHeroJ = '[]'
+        if ($st.hero) {
+          # heroExps / levelUpHeroes are indexed by slot position, updatedHeroes is keyed by tid
+          $up = @(); $ex = @(); $lu = @(); $lvLog = @()
+          foreach ($s in $slots) {
+            if ($s) {
+              $hj = H-HeroAny $st $s
+              $up += ('"' + $s + '":' + $hj)
+              $ex += [string]$addHeroExp
+              if ($heroUps[$s] -gt 0) { $lu += $hj; $lvLog += "$s+$($heroUps[$s])" } else { $lu += 'null' }
+            } else { $ex += '0'; $lu += 'null' }
+          }
+          $heroJ = '{' + ($up -join ',') + '}'
+          $heroExpsJ = '[' + ($ex -join ',') + ']'
+          $lvHeroJ = '[' + ($lu -join ',') + ']'
+          $dropLog = $dropLog + " slots=" + (($slots | Where-Object { $_ }) -join ',') + " heroUps=" + ($lvLog -join ',')
+        }
+        $camp = '{"tid":"' + $zid + '","levels":{"' + $lid + '":{"tid":"' + $lid + '","rating":' + $star + ',"lastTime":' + $now + ',"numLeft":99}},"tiliEaten":{}}'
+        $resp = '{"success":true,"win":' + $simWin + ',"star":' + $star + ',"chiefBonus":{"coins":' + $addCoins + ',"exp":' + $addExp + '},"chief":' + (H-Chief $st) + ',"chiefLevelUp":' + $chiefUp + ',"updatedHeroes":' + $heroJ + ',"heroExps":' + $heroExpsJ + ',"levelUpHeroes":' + $lvHeroJ + ',"enemyName":"str_' + $lid + '_name",' + $hhJ + ',"neiliHeroes":[[],[]],"rounds":' + $roundsStr + ',"campaign":' + $camp + ',"campaignRaidsNum":10,"bonus":[{' + $drop + '}],"str_bonus":[],"teaching":[],"combatNum":1,"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         H-Log "pve combat reply zid=$zid lid=$lid raidType=$raid drops: $dropLog chiefLv=$($st.level) heroLv=$($st.heroLevel)"
       }
       # ---------------- arena (lunjian) / rob / grudge rivals, chat ----------------
