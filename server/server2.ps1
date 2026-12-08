@@ -1064,27 +1064,19 @@ $script:handler = {
       $o = $null; try { $o = $hj | ConvertFrom-Json } catch {}
       if (-not $o) { continue }
       $sk = ''; if ($o.skill -and $o.skill.tid) { $sk = [string]$o.skill.tid }
-      # training-ground gains ride on top of the hero's own stats. hp/ap/mp/dex/dp are added into
-      # the numbers directly; skill_add_rate / skill_add_ap are stored per hero in the save's xst
-      # bag and must be folded into the battle unit as well, or the training would be display-only.
-      $xsSar = 0.0; $xsSap = 0.0
-      if ($o.xiulian_status) {
-        foreach ($xa in @('hp', 'dex', 'ap', 'dp')) { $o.$xa = [int]$o.$xa + [int]$o.xiulian_status.$xa }
-        if ($null -ne $o.xiulian_status.skill_add_rate) { $xsSar = [double]$o.xiulian_status.skill_add_rate }
-        if ($null -ne $o.xiulian_status.skill_add_ap) { $xsSap = [double]$o.xiulian_status.skill_add_ap }
-      }
+      if ($o.xiulian_status) { foreach ($xa in @('hp', 'dex', 'ap', 'dp')) { $o.$xa = [int]$o.$xa + [int]$o.xiulian_status.$xa } }
       $out += [pscustomobject]@{
         side = 1; slot = ($bi + 1); lv = [int]$lv
         hp = [int]$o.hp; dex = [int]$o.dex; ap = [int]$o.ap; dp = [int]$o.dp
         hr = [int]$o.hr; dr = [int]$o.dr; chr = [int]$o.chr; crr = [int]$o.crr; cm = [int]$o.cm; mp = [int]$o.mp
-        sap = [double]$o.skill_add_ap + $xsSap; tuxi = [double]$o.tuxi; random = [double]$o.random
+        sap = [double]$o.skill_add_ap; tuxi = [double]$o.tuxi; random = [double]$o.random
         zhansha = [double]$o.zhansha; podan = [double]$o.podan; houjia = [double]$o.houjia
         hard = [double]$o.hard; jianding = [double]$o.jianding; lianji = [double]$o.lianji
         absorb_add_rate = [double]$o.absorb_add_rate; absorb_add_dp = [double]$o.absorb_add_dp
         absorb_del_rate = [double]$o.absorb_del_rate; absorb_del_dp = [double]$o.absorb_del_dp
         poji = [double]$o.poji; xixue = [double]$o.xixue; hunhou = [double]$o.hunhou; huti = [double]$o.huti
         sk = $sk; j = ('"' + $tid + '"')
-        skl = (H-UnitSkills $o $tid $true); sar = [double]$o.skill_add_rate + $xsSar
+        skl = (H-UnitSkills $o $tid $true); sar = [double]$o.skill_add_rate
       }
     }
     return , $out
@@ -1216,8 +1208,10 @@ $script:handler = {
         $skl = @($a.skl | Where-Object { $_ })
         if ($skl.Count -gt 0) {
           $tot = 0; foreach ($sk in $skl) { $tot += [int][Math]::Max(1, [double]$sk.w) }
-          $r = $rng.Next([Math]::Max(1, $tot))
-          foreach ($sk in $skl) { $r -= [int][Math]::Max(1, [double]$sk.w); if ($r -lt 0) { $skUse = $sk; break } }
+          # draw variable renamed ($dr): it used to overwrite the round counter $r, so the tuxi
+          # (round 1 only) check below never saw round 1 and never fired
+          $dr = $rng.Next([Math]::Max(1, $tot))
+          foreach ($sk in $skl) { $dr -= [int][Math]::Max(1, [double]$sk.w); if ($dr -lt 0) { $skUse = $sk; break } }
           if (-not $skUse) { $skUse = $skl[0] }
           $rel = [double]$skUse.w + [double]$a.sar
           if ($r -eq 1 -and [double]$a.tuxi -gt 0) { $rel = $rel + ([double]$a.tuxi / 100.0) }
@@ -1295,14 +1289,11 @@ $script:handler = {
             if ($dmg -lt ($a.ap * 0.15)) { $dmg = $a.ap * 0.15 }
           } else {
             # skill: weighted ap/mp/dex mix by the skill ratios, scaled by power and the all-skill
-            # damage bonus. An all-target skill carries the 180 attack coefficient (x1.8) on the
-            # weighted attack. Internal energy (mp) plays NO part in the damage itself: it only
-            # feeds the absorb (huajie) probability and mitigation below.
-            $rsum = [double]$skUse.rap + [double]$skUse.rmp + [double]$skUse.rdex
-            if ($rsum -le 0) { $rsum = 10.0 }
-            $wAtk = ($a.ap * [double]$skUse.rap + $a.mp * [double]$skUse.rmp + $a.dex * [double]$skUse.rdex) / $rsum
-            if ([string]$skUse.range -eq 'all') { $wAtk = $wAtk * 1.8 }
+            # damage bonus, then reduced by the difference in internal energy of the two sides
+            # (restored from the GitHub version 9cceffc at the user's request)
+            $wAtk = ($a.ap * [double]$skUse.rap + $a.mp * [double]$skUse.rmp + $a.dex * [double]$skUse.rdex) / 10.0
             $dmg = $wAtk * ([double]$skUse.power / 100.0) * (1.0 + ([double]$a.sap / 100.0)) * (0.9 + 0.2 * $rng.NextDouble())
+            $dmg = $dmg - (([double]$t2.mp - [double]$a.mp) * 0.5)
             if ($dmg -lt ($wAtk * 0.1)) { $dmg = $wAtk * 0.1 }
             $hjv = [double]$t2.houjia
             if ($hjv -gt 0) { $dmg = $dmg * (1.0 - [Math]::Min(0.8, $hjv / 10000.0)) }
