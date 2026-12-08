@@ -1407,7 +1407,6 @@ $script:handler = {
     $mt = [string]$pool[$rng.Next($pool.Count)]
     $nm = $rivalNames[$rng.Next($rivalNames.Count)]
     $lv = [int]$st.heroLevel
-    if ($rank -le 10) { $lv = [int][Math]::Min(400, $lv * 1.2) }
     return [pscustomobject]@{ id = ('R' + $kind + ('{0:d3}' -f $idx)); name = $nm; mainHero = $mt; level = $lv; rank = $rank; arenaLevel = [Math]::Max(1, $rank) }
   }
   function H-RivalJ($r, $pos = 0) {
@@ -1427,6 +1426,11 @@ $script:handler = {
       for ($i = 1; $i -le 10; $i++) { $arr += (H-NewRival $st $i ($i + 1) 'T') }
       for ($i = 1; $i -le 9; $i++) { $arr += (H-NewRival $st $i (11 + $i) 'N') }
       H-Prop $st 'ar' $arr
+    }
+    # arena line-ups are plain units at the chief's level: older saves stored rank<=10 rivals at a
+    # 1.2x level, so pull every stored rival back to the current chief level
+    foreach ($r in @($st.ar)) {
+      if ([int]$r.level -ne [int]$st.heroLevel) { H-Prop $r 'level' ([int]$st.heroLevel) }
     }
     return , @($st.ar)
   }
@@ -1504,8 +1508,10 @@ $script:handler = {
     if (-not $rival) { $rival = $rv[0] }
     $bt = @()
     foreach ($u in (H-DeployUnits $st)) { if ($u) { $bt += $u } }
-    $lvl = 0; if (H-Has $rival 'level') { $lvl = [int]$rival.level }
-    foreach ($u in (H-RivalUnits $rival 1.8)) { if ($u) { $bt += $u } }
+    # arena is a straight fight: the rival fields plain cfg numbers at the chief's level, with no
+    # stat multiplier (older saves stored rivals at a boosted level, so pin it here as well)
+    $rival2 = [pscustomobject]@{ id = $rival.id; name = $rival.name; mainHero = $rival.mainHero; level = [int]$st.heroLevel; rank = $rival.rank; arenaLevel = $rival.arenaLevel }
+    foreach ($u in (H-RivalUnits $rival2 1.0)) { if ($u) { $bt += $u } }
     $d1 = @($bt | Where-Object { $_.side -eq 1 })
     $d2 = @($bt | Where-Object { $_.side -eq 2 })
     H-Log ("units us=" + $d1.Count + " them=" + $d2.Count + " | us hp=" + (($d1 | ForEach-Object { $_.hp }) -join '/') + " ap=" + (($d1 | ForEach-Object { $_.ap }) -join '/') + " | them hp=" + (($d2 | ForEach-Object { $_.hp }) -join '/') + " ap=" + (($d2 | ForEach-Object { $_.ap }) -join '/'))
