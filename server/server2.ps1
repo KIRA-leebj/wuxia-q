@@ -1064,19 +1064,27 @@ $script:handler = {
       $o = $null; try { $o = $hj | ConvertFrom-Json } catch {}
       if (-not $o) { continue }
       $sk = ''; if ($o.skill -and $o.skill.tid) { $sk = [string]$o.skill.tid }
-      if ($o.xiulian_status) { foreach ($xa in @('hp', 'dex', 'ap', 'dp')) { $o.$xa = [int]$o.$xa + [int]$o.xiulian_status.$xa } }
+      # training-ground gains ride on top of the hero's own stats. hp/ap/mp/dex/dp are added into
+      # the numbers directly; skill_add_rate / skill_add_ap are stored per hero in the save's xst
+      # bag and must be folded into the battle unit as well, or the training would be display-only.
+      $xsSar = 0.0; $xsSap = 0.0
+      if ($o.xiulian_status) {
+        foreach ($xa in @('hp', 'dex', 'ap', 'dp')) { $o.$xa = [int]$o.$xa + [int]$o.xiulian_status.$xa }
+        if ($null -ne $o.xiulian_status.skill_add_rate) { $xsSar = [double]$o.xiulian_status.skill_add_rate }
+        if ($null -ne $o.xiulian_status.skill_add_ap) { $xsSap = [double]$o.xiulian_status.skill_add_ap }
+      }
       $out += [pscustomobject]@{
         side = 1; slot = ($bi + 1); lv = [int]$lv
         hp = [int]$o.hp; dex = [int]$o.dex; ap = [int]$o.ap; dp = [int]$o.dp
         hr = [int]$o.hr; dr = [int]$o.dr; chr = [int]$o.chr; crr = [int]$o.crr; cm = [int]$o.cm; mp = [int]$o.mp
-        sap = [double]$o.skill_add_ap; tuxi = [double]$o.tuxi; random = [double]$o.random
+        sap = [double]$o.skill_add_ap + $xsSap; tuxi = [double]$o.tuxi; random = [double]$o.random
         zhansha = [double]$o.zhansha; podan = [double]$o.podan; houjia = [double]$o.houjia
         hard = [double]$o.hard; jianding = [double]$o.jianding; lianji = [double]$o.lianji
         absorb_add_rate = [double]$o.absorb_add_rate; absorb_add_dp = [double]$o.absorb_add_dp
         absorb_del_rate = [double]$o.absorb_del_rate; absorb_del_dp = [double]$o.absorb_del_dp
         poji = [double]$o.poji; xixue = [double]$o.xixue; hunhou = [double]$o.hunhou; huti = [double]$o.huti
         sk = $sk; j = ('"' + $tid + '"')
-        skl = (H-UnitSkills $o $tid $true); sar = [double]$o.skill_add_rate
+        skl = (H-UnitSkills $o $tid $true); sar = [double]$o.skill_add_rate + $xsSar
       }
     }
     return , $out
