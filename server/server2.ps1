@@ -520,7 +520,11 @@ $script:handler = {
   # Without the cfg dump, fall back to generic per-grade numbers.
   function H-HeroJ($tid, $id, $level, $exp, $eids, $bonus) {
     if (-not $eids) { $eids = '[]' }
-    $n = [int]$level - 1
+    # breakthrough level has to be known before the stats: the client's HeroUtils.getBaseAttributeValue
+    # grows a stat by (level + tpLevel - 1), not (level - 1)
+    $tp0 = 0
+    if ($script:cur) { try { $tpo = H-BagObj $script:cur 'htp' $tid; if ($tpo) { $tp0 = [int]$tpo } } catch {} }
+    $n = [int]$level + [int]$tp0 - 1
     $c = $null
     if ($heroCfg) { $c = $heroCfg[[string]$tid] }
     if ($c) {
@@ -598,8 +602,6 @@ $script:handler = {
       $sidsJ = '[' + ((@($script:hsids[[string]$tid]) | ForEach-Object { if ($_) { '"' + $_ + '"' } else { 'null' } }) -join ',') + ']'
     }
     # hero id must be the tid string: the client puts hero.id into the slots array (set-slots, combat result)
-    $tp0 = 0
-    if ($script:cur) { try { $tpo = H-BagObj $script:cur 'htp' $tid; if ($tpo) { $tp0 = [int]$tpo } } catch {} }
     return '{"id":"' + $tid + '","tid":"' + $tid + '","level":' + $level + ',"exp":' + $exp + ',"tpLevel":' + $tp0 + ',"star":1,"hp":' + $hp + ',"ap":' + $ap + ',"mp":' + $mp + ',"dex":' + $dex + ',"dp":' + $dp + ',"zhenqi":' + $zq + ',"wuxing":' + $wx + ',"hr":' + $hr + ',"dr":' + $dr + ',"crr":' + $crr + ',"chr":' + $chr + ',"cm":' + $cm + ',"value":' + $val + ',"eids":' + $eids + ',"biguan":' + $bgJ + ',"awake":' + $awJ + ',"equip_suits":{},"xiulian_status":' + $xsJ + ',"rendu":' + $rdJ + ',"fmids":' + $fmJ + ',"sids":' + $sidsJ + ',"skill":' + $skillJ + ',"jingluos":' + $jlJ + ',"jingluos_biguan":{},"oids":' + $oidJ + ',' + $spJ + '}'
   }
   # ids of the equips worn by one hero: the client's equip list checks hero.eids
@@ -956,24 +958,133 @@ $script:handler = {
     return '{"id":"' + $instId + '","tid":"' + $tid + '","level":' + $lv + ',"benefit":' + $ben + '}'
   }
   # ---- reusable battle machinery (PvE campaign, arena, rob, rival fights) ----
-  # side-1 units from the deployed slots (the hero object already carries the training-ground bonus)
+  # Metadata of one usable skill: what the weighted draw and the damage pass need.
+  function H-SkillMeta($c, $tid, $w) {
+    $rg = 'single'
+    if ($c.range -and $c.range.type) { $rg = [string]$c.range.type }
+    $rap = 0.0; $rmp = 0.0; $rdex = 0.0
+    if ($c.ratios) {
+      if (H-Has $c.ratios 'ap') { $rap = [double]$c.ratios.ap }
+      if (H-Has $c.ratios 'mp') { $rmp = [double]$c.ratios.mp }
+      if (H-Has $c.ratios 'dex') { $rdex = [double]$c.ratios.dex }
+    }
+    return @{ tid = $tid; w = $w; power = [double]$c.power; range = $rg; rap = $rap; rmp = $rmp; rdex = $rdex }
+  }
+  # The active skills a unit may release.
+  #   innate skill : heroes.skillWeight overrides skills.weight when it is above zero (per-hero value;
+  #                  the one 1000000 sentinel means "always", capped to 100), otherwise skills.weight.
+  #   worn skills  : skills.weight (a hero equips at most four beside the innate one).
+  # A weight of 0 marks a passive heart-method skill, which never fires.
+  # $withWorn is false for opponents: they must not inherit the player's equipped skills.
+  function H-UnitSkills($o, $tid, $withWorn) {
+    $out = @()
+    $hc = $null; if ($heroCfg) { $hc = $heroCfg[[string]$tid] }
+    $intid = ''
+    if ($o -and $o.skill -and $o.skill.tid) { $intid = [string]$o.skill.tid }
+    if (-not $intid) { $intid = H-InnateTid $tid }
+    if ($intid) {
+      $c = H-CfgRow 'skills' $intid
+      if ($c) {
+        $w = [double]$c.weight
+        if ($hc -and (H-Has $hc 'skillWeight')) {
+          $sw = [int]$hc.skillWeight
+          if ($sw -gt 0) { $w = [double]$sw }
+        }
+        if ($w -gt 100.0) { $w = 100.0 }
+        if ($w -gt 0) { $out += (H-SkillMeta $c $intid $w) }
+      }
+    }
+    if ($withWorn -and $script:cur) {
+      foreach ($sk in @($script:cur.skills)) {
+        if (-not $sk) { continue }
+        if (-not (H-Has $sk 'hid')) { continue }
+        if ([string]$sk.hid -ne [string]$tid) { continue }
+        $c = H-CfgRow 'skills' ([string]$sk.tid)
+        if (-not $c) { continue }
+        $w = [double]$c.weight
+        if ($w -gt 0) { $out += (H-SkillMeta $c ([string]$sk.tid) $w) }
+      }
+    }
+    return , $out
+  }
+  # Which formation row a deploy cell belongs to. The formation screen draws a left column of
+  # back cells, a middle column of middle cells and one front cell at the right of the second row.
+  function H-SlotRow($cell) {
+    # 0-based deploy cell -> formation row, taken from the client's DeployingSlotView.getSlotLocation
+    # (cl_src.lua 325016-325043, repeated verbatim in SummitDeploySlotView 514965-514992). It is also
+    # what the 2231 campaign levels' slot arrays encode via enemies.position (97.65% agreement):
+    #   1-based slot 2        -> front   (so 0-based 1)
+    #   1-based slot 1,4,6    -> middle  (so 0-based 0,3,5)
+    #   1-based slot 3,5,7    -> back    (so 0-based 2,4,6)
+    if ([int]$cell -eq 1) { return 'front' }
+    if ([int]$cell -eq 0 -or [int]$cell -eq 3 -or [int]$cell -eq 5) { return 'middle' }
+    return 'back'
+  }
+  # Bonus the active formation gives to one deploy cell: {type, add} grown by the formation level.
+  # The five main stats are ratios (hp 0.42 = +42%), every other stat is a flat number (dr 32 = +32).
+  function H-FormBonus($st, $cell) {
+    $out = @{}
+    if (-not (H-Has $st 'fid')) { return $out }
+    $f = $null
+    foreach ($x in @($st.forms)) { if ($x -and [string]$x.id -eq [string]$st.fid) { $f = $x } }
+    if (-not $f) { return $out }
+    $c = H-CfgRow 'formations' ([string]$f.tid)
+    if (-not $c) { return $out }
+    $row = H-SlotRow $cell
+    $rowCfg = $c.$row
+    if (-not $rowCfg -or -not $rowCfg.type) { return $out }
+    $lv = 1; if (H-Has $f 'level') { $lv = [int]$f.level }
+    $add = [double]$rowCfg.add
+    if ($c.growth -and (H-Has $c.growth $row)) { $add += [double]$c.growth.$row * ($lv - 1) }
+    $ty = [string]$rowCfg.type
+    if (@('hp', 'ap', 'mp', 'dex', 'dp') -contains $ty) { $out['r_' + $ty] = $add } else { $out[$ty] = $add }
+    return $out
+  }
+  # side-1 units from the deployed slots. Each unit folds the formation row bonus of its own cell
+  # into the bonus handed to H-HeroJ, which already stacks equips, jingluo, biguan, rendu, awake,
+  # marriages, soul stones and skills.
   function H-DeployUnits($st) {
     $out = @()
     $slots = H-Slots $st
     for ($bi = 0; $bi -lt 7; $bi++) {
       $t = $null; if ($bi -lt $slots.Count) { $t = $slots[$bi] }
       if (-not $t) { continue }
-      $hj = H-HeroAny $st ([string]$t)
+      $tid = [string]$t
+      $eb = H-EquipBonus $st $tid
+      $fb = H-FormBonus $st $bi
+      foreach ($k in @($fb.Keys)) { $eb[$k] = [double]$eb[$k] + [double]$fb[$k] }
+      $lv = 1; $ex = 0; $hid = 1
+      if ($tid -eq [string]$st.hero) {
+        $lv = [int]$st.heroLevel; $ex = $st.heroExp
+      } else {
+        $lv = [Math]::Max(1, (H-BagGet $st.hlv $tid)); $ex = (H-BagGet $st.hexp $tid)
+        $hid = [array]::IndexOf(@($st.xheroes), $tid) + 2
+      }
+      $hj = H-HeroJ $tid $hid $lv $ex (H-Eids $st $tid) $eb
       $o = $null; try { $o = $hj | ConvertFrom-Json } catch {}
       if (-not $o) { continue }
       $sk = ''; if ($o.skill -and $o.skill.tid) { $sk = [string]$o.skill.tid }
       if ($o.xiulian_status) { foreach ($xa in @('hp', 'dex', 'ap', 'dp')) { $o.$xa = [int]$o.$xa + [int]$o.xiulian_status.$xa } }
-      $out += [pscustomobject]@{ side = 1; slot = ($bi + 1); hp = [int]$o.hp; dex = [int]$o.dex; ap = [int]$o.ap; dp = [int]$o.dp; sk = $sk; j = ('"' + [string]$t + '"') }
+      $out += [pscustomobject]@{
+        side = 1; slot = ($bi + 1); lv = [int]$lv
+        hp = [int]$o.hp; dex = [int]$o.dex; ap = [int]$o.ap; dp = [int]$o.dp
+        hr = [int]$o.hr; dr = [int]$o.dr; chr = [int]$o.chr; crr = [int]$o.crr; cm = [int]$o.cm; mp = [int]$o.mp
+        sap = [double]$o.skill_add_ap; tuxi = [double]$o.tuxi; random = [double]$o.random
+        zhansha = [double]$o.zhansha; podan = [double]$o.podan; houjia = [double]$o.houjia
+        hard = [double]$o.hard; jianding = [double]$o.jianding; lianji = [double]$o.lianji
+        absorb_add_rate = [double]$o.absorb_add_rate; absorb_add_dp = [double]$o.absorb_add_dp
+        absorb_del_rate = [double]$o.absorb_del_rate; absorb_del_dp = [double]$o.absorb_del_dp
+        poji = [double]$o.poji; xixue = [double]$o.xixue; hunhou = [double]$o.hunhou; huti = [double]$o.huti
+        sk = $sk; j = ('"' + $tid + '"')
+        skl = (H-UnitSkills $o $tid $true); sar = [double]$o.skill_add_rate
+      }
     }
     return , $out
   }
-  # side-2 units from a list of hero tids at a given level (arena / rob / rival opponents)
-  function H-PvpUnits($tids, $level) {
+  # side-2 units from hero tids at a given level (arena / rob / grudge / summit opponents).
+  # $mul lets a rival field a tougher team than the bare cfg numbers, because a player hero also
+  # carries equipment, jingluo, biguan, rendu, awake, soul stones and the formation row bonus.
+  function H-PvpUnits($tids, $level, $mul = 1.0) {
     $out = @(); $i = 0
     foreach ($t in @($tids)) {
       if (-not $t) { continue }
@@ -981,14 +1092,101 @@ $script:handler = {
       $o = $null; try { $o = $hj | ConvertFrom-Json } catch {}
       if (-not $o) { continue }
       $sk = ''; if ($o.skill -and $o.skill.tid) { $sk = [string]$o.skill.tid }
-      $out += [pscustomobject]@{ side = 2; slot = ($i + 1); hp = [int]$o.hp; dex = [int]$o.dex; ap = [int]$o.ap; dp = [int]$o.dp; sk = $sk; j = ('"' + [string]$t + '"') }
+      $out += [pscustomobject]@{
+        side = 2; slot = ($i + 1); lv = [int]$level
+        hp = [int]([int]$o.hp * $mul); dex = [int]([int]$o.dex * $mul)
+        ap = [int]([int]$o.ap * $mul); dp = [int]([int]$o.dp * $mul)
+        hr = [int]$o.hr; dr = [int]$o.dr; chr = [int]$o.chr; crr = [int]$o.crr; cm = [int]$o.cm; mp = [int]$o.mp
+        sap = [double]$o.skill_add_ap; tuxi = [double]$o.tuxi; random = [double]$o.random
+        zhansha = [double]$o.zhansha; podan = [double]$o.podan; houjia = [double]$o.houjia
+        hard = [double]$o.hard; jianding = [double]$o.jianding; lianji = [double]$o.lianji
+        absorb_add_rate = [double]$o.absorb_add_rate; absorb_add_dp = [double]$o.absorb_add_dp
+        absorb_del_rate = [double]$o.absorb_del_rate; absorb_del_dp = [double]$o.absorb_del_dp
+        poji = [double]$o.poji; xixue = [double]$o.xixue; hunhou = [double]$o.hunhou; huti = [double]$o.huti
+        sk = $sk; j = ('"' + [string]$t + '"')
+        skl = (H-UnitSkills $o ([string]$t) $false); sar = [double]$o.skill_add_rate
+      }
       $i++
     }
     return , $out
   }
-  # battle animation data: units act in dex order each round, 35% skill, 20% crit; the player always wins
+  # A rival line-up: the better the rank the fuller the team, and the same rival always fields the
+  # same heroes (picked deterministically from the hero pool).
+  function H-RivalUnits($rival, $mul) {
+    $rank = 1; if ($rival -and (H-Has $rival 'rank')) { $rank = [int]$rival.rank }
+    $lvl = 0; if ($rival -and (H-Has $rival 'level')) { $lvl = [int]$rival.level }
+    if ($lvl -lt 1) { $lvl = 80 }
+    $n = 5
+    if ($rank -le 3) { $n = 7 } elseif ($rank -le 10) { $n = 6 }
+    $pool = @($HeroTids)
+    if ($pool.Count -eq 0) { $pool = @('HA002', 'HB113', 'HC208') }
+    $seed = 0
+    if ($rival -and $rival.id) { foreach ($ch in ([string]$rival.id).ToCharArray()) { $seed = ($seed * 31 + [int][char]$ch) % 100000 } }
+    $tids = @()
+    if ($rival -and (H-Has $rival 'mainHero') -and $rival.mainHero) { $tids += [string]$rival.mainHero }
+    $k = $seed
+    while ($tids.Count -lt $n) {
+      $cand = [string]$pool[$k % $pool.Count]
+      if ($tids -notcontains $cand) { $tids += $cand }
+      $k = $k + 7
+      if ($k -gt ($seed + 5000)) { break }
+    }
+    return (H-PvpUnits $tids $lvl $mul)
+  }
+  # A stored stat turns into a proc chance exactly the way the client displays it
+  # (HeroUtils.setFixAttribute): pct = value * 100 / (2 * (level + 25)); cm is divided by 1.8 again.
+  function H-StatPct($v, $lv) {
+    $d = 2.0 * ([int]$lv + 25)
+    if ($d -le 0) { return 0.0 }
+    return [double]$v * 100.0 / $d
+  }
+  # Position column of a deploy cell: 1 = front (head), 2 = middle, 3 = back. Same cells as
+  # H-SlotRow, which follows the client's DeployingSlotView.getSlotLocation.
+  function H-SlotCol($cell) {
+    $i = [int]$cell
+    if ($i -eq 1) { return 1 }
+    if ($i -eq 0 -or $i -eq 3 -or $i -eq 5) { return 2 }
+    return 3
+  }
+  # Horizontal row (1..3) of a deploy cell inside its own column: the three middle cells 0/3/5 and the
+  # three back cells 2/4/6 fill the three rows, and the single front cell sits in the middle row.
+  function H-SlotRowIdx($cell) {
+    $i = [int]$cell
+    if ($i -eq 1) { return 2 }
+    if ($i -eq 0 -or $i -eq 2) { return 1 }
+    if ($i -eq 3 -or $i -eq 4) { return 2 }
+    return 3
+  }
+  # Target choice: hit the front column first, then the middle, then the back. Inside one column take
+  # the enemy standing in the attacker's own row, falling back to the nearest row. This is the rule
+  # the user described: once the front dies, the three middle heroes are attacked by row.
+  function H-PickTarget($bt, $hpNow, $a) {
+    # random ("wuxu"): a chance to ignore the position order and hit any living enemy
+    $rv = [double]$a.random
+    if ($rv -gt 0 -and (($rng.NextDouble() * 100.0) -lt [Math]::Min(100.0, $rv * 100.0))) {
+      $any = @($bt | Where-Object { $_.side -ne $a.side -and $hpNow["$($_.side):$($_.slot)"] -gt 0 })
+      if ($any.Count -gt 0) { return $any[$rng.Next($any.Count)] }
+    }
+    $ar = H-SlotRowIdx ([int]$a.slot - 1)
+    $best = $null; $bestCol = 99; $bestDr = 99
+    foreach ($u in $bt) {
+      if ($u.side -eq $a.side) { continue }
+      if ($hpNow["$($u.side):$($u.slot)"] -le 0) { continue }
+      $c = H-SlotCol ([int]$u.slot - 1)
+      $dr = [Math]::Abs((H-SlotRowIdx ([int]$u.slot - 1)) - $ar)
+      if ($c -lt $bestCol -or ($c -eq $bestCol -and $dr -lt $bestDr)) {
+        $best = $u; $bestCol = $c; $bestDr = $dr
+      }
+    }
+    return $best
+  }
+  $script:simWin = 1
+  # Simulate the fight for real: units act in dex order, a hit can be dodged, crit follows the
+  # attacker crit against the target crit-resist, and crit-power scales crit damage. The outcome is
+  # whatever the numbers say; $script:simWin carries 1/0 to whoever builds the reply.
   function H-SimBattle($bt) {
     $hpNow = @{}
+    $hchg = @{}   # huti charges left per unit ("side:slot")
     foreach ($u in $bt) { $hpNow["$($u.side):$($u.slot)"] = $u.hp }
     $roundsJ = @()
     for ($r = 1; $r -le 12; $r++) {
@@ -1000,33 +1198,188 @@ $script:handler = {
       foreach ($a in $order) {
         $ahp = $hpNow["$($a.side):$($a.slot)"]
         if ($ahp -le 0) { continue }
-        $targets = @($bt | Where-Object { $_.side -ne $a.side -and $hpNow["$($_.side):$($_.slot)"] -gt 0 })
-        if ($targets.Count -eq 0) { break }
-        $tg = $targets[$rng.Next($targets.Count)]
-        $kind = 'normal'
-        if ($a.sk -and $rng.Next(100) -lt 35) { $kind = $a.sk }
-        $thp = $hpNow["$($tg.side):$($tg.slot)"]
-        $crit = '0'
-        if ($rng.Next(100) -lt 20) { $crit = '1' }
-        $dmg = [Math]::Max($a.ap * 0.15, $a.ap * (0.9 + 0.2 * $rng.NextDouble()) - $tg.dp * 0.5)
-        if ($kind -ne 'normal') { $dmg = $dmg * 1.6 }
-        if ($crit -eq '1') { $dmg = $dmg * 1.5 }
-        $dmg = [Math]::Max(1, [int]$dmg)
-        if ($a.side -eq 1) {
-          if ($r -ge 4 -and $dmg -lt $thp) { $dmg = $thp }
-          if ($dmg -ge $thp) { $dmg = $thp + [Math]::Max(1, [int]($tg.hp * 0.1 * $rng.NextDouble())) }
-        } else {
-          if ($dmg -ge $thp) { $dmg = [Math]::Max(0, $thp - 1) }
+        $tg = H-PickTarget $bt $hpNow $a
+        if (-not $tg) { break }
+        # Which skill to attempt: first a weighted draw over the unit's active skills, then one roll
+        # against that skill's own release rate (skills.weight, or the hero's skillWeight override)
+        # plus the skill-release probability earned by special training (skill_add_rate, points).
+        $kind = 'normal'; $skUse = $null
+        $skl = @($a.skl | Where-Object { $_ })
+        if ($skl.Count -gt 0) {
+          $tot = 0; foreach ($sk in $skl) { $tot += [int][Math]::Max(1, [double]$sk.w) }
+          $r = $rng.Next([Math]::Max(1, $tot))
+          foreach ($sk in $skl) { $r -= [int][Math]::Max(1, [double]$sk.w); if ($r -lt 0) { $skUse = $sk; break } }
+          if (-not $skUse) { $skUse = $skl[0] }
+          $rel = [double]$skUse.w + [double]$a.sar
+          if ($r -eq 1 -and [double]$a.tuxi -gt 0) { $rel = $rel + ([double]$a.tuxi / 100.0) }
+          if ($rel -gt 100.0) { $rel = 100.0 }
+          if ($rel -lt 5.0) { $rel = 5.0 }
+          if (($rng.NextDouble() * 100.0) -lt $rel) { $kind = [string]$skUse.tid }
         }
-        $after = $thp - $dmg
-        $hpNow["$($tg.side):$($tg.slot)"] = $after
+        # Targets. A normal attack hits the enemy picked above; a skill covers every enemy its
+        # configured range reaches: single = one, all = everyone, sweep = its own row,
+        # through = its own column, sputter = the row neighbours next to it.
+        $tlist = @()
+        if (($kind -ne 'normal') -and $skUse) {
+          $tlist += $tg
+          $pc = H-SlotCol ([int]$tg.slot - 1)
+          $pr = H-SlotRowIdx ([int]$tg.slot - 1)
+          $rg = [string]$skUse.range
+          foreach ($u in $bt) {
+            if ($u.side -eq $a.side) { continue }
+            if ([int]$u.slot -eq [int]$tg.slot) { continue }
+            if ($hpNow["$($u.side):$($u.slot)"] -le 0) { continue }
+            $uc = H-SlotCol ([int]$u.slot - 1); $ur = H-SlotRowIdx ([int]$u.slot - 1)
+            $hit = $false
+            if ($rg -eq 'all') { $hit = $true }
+            elseif ($rg -eq 'sweep' -and $ur -eq $pr) { $hit = $true }
+            elseif ($rg -eq 'through' -and $uc -eq $pc) { $hit = $true }
+            elseif ($rg -eq 'sputter' -and $ur -eq $pr -and [Math]::Abs($uc - $pc) -eq 1) { $hit = $true }
+            if ($hit) { $tlist += $u }
+          }
+        } else {
+          $tlist += $tg
+        }
+        # One crit roll per action (option C): crit rate = 10% + attacker crit% - target crit resist%,
+        # kept inside 0%..80%. Crits apply to normal attacks and skills alike; crit power raises damage.
+        $critRate = 10.0 + (H-StatPct $a.chr $a.lv) - (H-StatPct $tg.crr $tg.lv)
+        if ($critRate -gt 100.0) { $critRate = 100.0 }
+        if ($critRate -lt 0.0) { $critRate = 0.0 }
+        $crit = '0'; $mult = 1.0
+        if (($rng.NextDouble() * 100.0) -lt $critRate) {
+          $crit = '1'; $mult = 1.5 + ((H-StatPct $a.cm $a.lv) / 100.0)
+        }
         $kindJ = '"normal"'
         if ($kind -ne 'normal') { $kindJ = '"' + $kind + '"' }
         $hdcr = '"1' + $crit + '0000000000000"'
-        $acts += '[' + $a.side + ',' + $kindJ + ',' + $a.slot + ',[[' + $tg.slot + ',' + $dmg + ',' + $after + ',' + $tg.hp + ',' + $hdcr + ',' + $ahp + ',' + $a.hp + ']]]'
+        $tgtJ = @()
+        $first = $true
+        $aKey = "$($a.side):$($a.slot)"
+        # xixue ("guiyuan") and hunhou ("huichun") are rolled once per action
+        $xixueOn = $false; $hunhouOn = $false
+        if ($kind -eq 'normal' -and [double]$a.xixue -gt 0) {
+          if (($rng.NextDouble() * 100.0) -lt [Math]::Min(100.0, [double]$a.xixue / 100.0)) { $xixueOn = $true }
+        }
+        if ($kind -ne 'normal' -and [double]$a.hunhou -gt 0) {
+          if (($rng.NextDouble() * 100.0) -lt [Math]::Min(100.0, [double]$a.hunhou / 100.0)) { $hunhouOn = $true }
+        }
+        foreach ($t2 in $tlist) {
+          $t2hp = $hpNow["$($t2.side):$($t2.slot)"]
+          if ($t2hp -le 0) { continue }
+          if ($first -and $kind -eq 'normal') {
+            # Dodge: hit rate = 80% + hit% - dodge%, 20..100, applied the same way for both sides.
+            $hitRate = 80.0 + (H-StatPct $a.hr $a.lv) - (H-StatPct $t2.dr $t2.lv)
+            if ($hitRate -gt 100.0) { $hitRate = 100.0 }
+            if ($hitRate -lt 20.0) { $hitRate = 20.0 }
+            if (($rng.NextDouble() * 100.0) -ge $hitRate) {
+              $tgtJ += [string]$t2.slot + ',0,' + $t2hp + ',' + $t2.hp + ',"000000000000000",' + $hpNow[$aKey] + ',' + $a.hp
+              $first = $false
+              continue
+            }
+          }
+          $first = $false
+          $isPrim = ([int]$t2.slot -eq [int]$tg.slot)
+          $huajie = $false
+          if ($kind -eq 'normal') {
+            # normal attack: attack power minus the target defence
+            $dmg = $a.ap * (0.9 + 0.2 * $rng.NextDouble()) - $t2.dp * 0.5
+            if ($dmg -lt ($a.ap * 0.15)) { $dmg = $a.ap * 0.15 }
+          } else {
+            # skill: weighted ap/mp/dex mix by the skill ratios, scaled by power and the all-skill
+            # damage bonus, then reduced by the difference in internal energy of the two sides
+            $wAtk = ($a.ap * [double]$skUse.rap + $a.mp * [double]$skUse.rmp + $a.dex * [double]$skUse.rdex) / 10.0
+            $dmg = $wAtk * ([double]$skUse.power / 100.0) * (1.0 + ([double]$a.sap / 100.0)) * (0.9 + 0.2 * $rng.NextDouble())
+            $dmg = $dmg - (([double]$t2.mp - [double]$a.mp) * 0.5)
+            if ($dmg -lt ($wAtk * 0.1)) { $dmg = $wAtk * 0.1 }
+            $hjv = [double]$t2.houjia
+            if ($hjv -gt 0) { $dmg = $dmg * (1.0 - [Math]::Min(0.8, $hjv / 10000.0)) }
+            if (-not $isPrim) {
+              $hdv = [double]$t2.hard
+              if ($hdv -gt 0) { $dmg = $dmg * (1.0 - [Math]::Min(0.9, $hdv)) }
+            }
+            # huajie (absorb), plan B: rate and mitigation both shifted by the internal-energy
+            # coefficient interpolated over the two sides (more mp than the attacker = more absorb).
+            # poji ("poji") makes the absorb fail outright.
+            $pojiOK = $false
+            if ([double]$a.poji -gt 0) {
+              if (($rng.NextDouble() * 100.0) -lt [Math]::Min(100.0, [double]$a.poji / 100.0)) { $pojiOK = $true }
+            }
+            if (-not $pojiOK) {
+              $mpSum = [double]$t2.mp + [double]$a.mp
+              $mpK = 0.5
+              if ($mpSum -gt 0) { $mpK = [double]$t2.mp / $mpSum }
+              $ar = ([double]$t2.absorb_add_rate - [double]$a.absorb_del_rate) + ($mpK * 20.0)
+              if ($ar -gt 90.0) { $ar = 90.0 }
+              if ($ar -gt 0 -and (($rng.NextDouble() * 100.0) -lt $ar)) {
+                $ad = ([double]$t2.absorb_add_dp - [double]$a.absorb_del_dp) + ($mpK * 20.0)
+                if ($ad -gt 90.0) { $ad = 90.0 }
+                if ($ad -lt 0) { $ad = 0 }
+                $dmg = $dmg * (1.0 - $ad / 100.0)
+                $huajie = $true
+              }
+            }
+          }
+          # huti ("huti"): two charges of damage reduction earned by releasing a skill
+          $tHuti = '0'
+          $tKey = "$($t2.side):$($t2.slot)"
+          if ($hchg.ContainsKey($tKey) -and $hchg[$tKey] -gt 0 -and [double]$t2.huti -gt 0) {
+            $dmg = $dmg * (1.0 - [Math]::Min(0.9, ([double]$t2.huti / 12000.0)))
+            $hchg[$tKey] = $hchg[$tKey] - 1
+            $tHuti = '1'
+          }
+          # zhansha: every hit hits harder while the target is under 40% health
+          $zh = [double]$a.zhansha
+          if ($zh -gt 0 -and $t2hp -lt ($t2.hp * 0.4)) { $dmg = $dmg * (1.0 + [Math]::Min(2.0, $zh / 10000.0)) }
+          # crit damage is not capped; jianding shaves the crit part only
+          if ($crit -eq '1') {
+            $critPart = $dmg * ($mult - 1.0)
+            $jd = [double]$t2.jianding
+            if ($jd -gt 0) { $critPart = $critPart * (1.0 - [Math]::Min(0.9, $jd / 8000.0)) }
+            $dmg = $dmg + $critPart
+          }
+          # podan: flat bonus on the final damage
+          $pd = [double]$a.podan
+          if ($pd -gt 0) { $dmg = $dmg + $pd }
+          $dmg = [Math]::Max(1, [int]$dmg)
+          $after = $t2hp - $dmg
+          $hpNow[$tKey] = $after
+          # xixue heals the attacker for half the damage dealt
+          if ($xixueOn -and $a.hp -gt 0) {
+            $hpNow[$aKey] = [Math]::Min($a.hp, $hpNow[$aKey] + [int]($dmg * 0.5))
+          }
+          # hdcr flag string, 15 chars:
+          # 1 hit | 2 crit | 3 huajie | 4 random | 5 lianji | 6 xixue | 7 zhansha | 8 hunhou
+          # 9 target huti | 10 poji | 11 attacker huti | 12..15 spare
+          $aHuti = '0'
+          if ($hchg.ContainsKey($aKey) -and $hchg[$aKey] -gt 0) { $aHuti = '1' }
+          $hd = '1' + $crit + $(if ($huajie) { '1' } else { '0' }) + '00' + $(if ($xixueOn) { '1' } else { '0' }) + '0' + $(if ($hunhouOn) { '1' } else { '0' }) + $tHuti + '0' + $aHuti + '0000'
+          $tgtJ += [string]$t2.slot + ',' + $dmg + ',' + $after + ',' + $t2.hp + ',"' + $hd + '",' + $hpNow[$aKey] + ',' + $a.hp
+        }
+        # releasing a skill grants huti charges; hunhou heals the attacker for 35% of its max hp
+        if ($kind -ne 'normal' -and [double]$a.huti -gt 0) { $hchg[$aKey] = 2 }
+        if ($hunhouOn -and $a.hp -gt 0) {
+          $hpNow[$aKey] = [Math]::Min($a.hp, $hpNow[$aKey] + [int]($a.hp * 0.35))
+        }
+        if ($tgtJ.Count -gt 0) {
+          $acts += '[' + $a.side + ',' + $kindJ + ',' + $a.slot + ',[[' + ($tgtJ -join '],[') + ']]]'
+        }
       }
       if ($acts.Count -gt 0) { $roundsJ += '[' + ($acts -join ',') + ']' }
     }
+    # winner: whoever still stands; on a 12 round stalemate compare the surviving hp ratio
+    $left1 = @($bt | Where-Object { $_.side -eq 1 -and $hpNow["$($_.side):$($_.slot)"] -gt 0 })
+    $left2 = @($bt | Where-Object { $_.side -eq 2 -and $hpNow["$($_.side):$($_.slot)"] -gt 0 })
+    $win = 0
+    if ($left2.Count -eq 0 -and $left1.Count -gt 0) {
+      $win = 1
+    } elseif ($left1.Count -gt 0 -and $left2.Count -gt 0) {
+      $n1 = [Math]::Max(1, @($bt | Where-Object { $_.side -eq 1 }).Count)
+      $n2 = [Math]::Max(1, @($bt | Where-Object { $_.side -eq 2 }).Count)
+      $r1 = 0.0; foreach ($u in $left1) { $r1 += (1.0 * $hpNow["$($u.side):$($u.slot)"]) / [Math]::Max(1, $u.hp) }
+      $r2 = 0.0; foreach ($u in $left2) { $r2 += (1.0 * $hpNow["$($u.side):$($u.slot)"]) / [Math]::Max(1, $u.hp) }
+      if (($r1 / $n1) -gt ($r2 / $n2)) { $win = 1 }
+    }
+    $script:simWin = $win
     return '[' + ($roundsJ -join ',') + ']'
   }
   # heroes / initLifeBar fragments of a combat reply, from the same unit list
@@ -1135,7 +1488,7 @@ $script:handler = {
     if (-not $nm) { $nm = [string]$rv[0].name }
     # names are stored as \uXXXX escape text, so they go into the JSON as they are
     $nm = $nm.Replace('"', '')
-    return ',"win":1,"enemyName":"' + $nm + '","chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":0,"exp":0},"neiliHeroes":[[],[]],"bonus":[],"str_bonus":[],"teaching":[],"combatNum":1'
+    return ',"win":' + [int]$script:simWin + ',"enemyName":"' + $nm + '","chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":0,"exp":0},"neiliHeroes":[[],[]],"bonus":[],"str_bonus":[],"teaching":[],"combatNum":1'
   }
   function H-ArenaReplay($st, $eid) {
     $rv = H-RivalsEnsure $st
@@ -1145,8 +1498,10 @@ $script:handler = {
     $bt = @()
     foreach ($u in (H-DeployUnits $st)) { if ($u) { $bt += $u } }
     $lvl = 0; if (H-Has $rival 'level') { $lvl = [int]$rival.level }
-    foreach ($u in (H-PvpUnits @([string]$rival.mainHero) $lvl)) { if ($u) { $bt += $u } }
-    if (@($bt | Where-Object { $_.side -eq 2 }).Count -eq 0) { foreach ($u in (H-PvpUnits @('HA002', 'HB113', 'HC208') $lvl)) { if ($u) { $bt += $u } } }
+    foreach ($u in (H-RivalUnits $rival 1.8)) { if ($u) { $bt += $u } }
+    $d1 = @($bt | Where-Object { $_.side -eq 1 })
+    $d2 = @($bt | Where-Object { $_.side -eq 2 })
+    H-Log ("units us=" + $d1.Count + " them=" + $d2.Count + " | us hp=" + (($d1 | ForEach-Object { $_.hp }) -join '/') + " ap=" + (($d1 | ForEach-Object { $_.ap }) -join '/') + " | them hp=" + (($d2 | ForEach-Object { $_.hp }) -join '/') + " ap=" + (($d2 | ForEach-Object { $_.ap }) -join '/'))
     $rounds = H-SimBattle $bt
     $hh = H-BattleHeroes $bt
     return ($hh + ',"rounds":' + $rounds)
@@ -1296,7 +1651,25 @@ $script:handler = {
       $lvv = 1; if ($b -and (H-Has $b 'level')) { $lvv = [int]$b.level }
       $parts += ('"' + $k + '":{"tid":"' + $k + '","name":"' + ($nm -replace '"', '') + '","locked":' + $lk + ',"level":' + $lvv + '}')
     }
-    return '{"books":{' + ($parts -join ',') + '},"wuhun":{},"showBook":{},"activeBook":{},"activeBook2":{},"activeBook3":{}}'
+    # activeBook / activeBook2 / activeBook3 MUST BE OMITTED while no miji book is equipped.
+    # DeployView.updateMijiInfo does `not_null(md.bookStore.activeBook)` then
+    # `md.bookStore.books[activeBook + 1].name`. not_null() is only `x ~= nil` (scripts/base/functions),
+    # so EVERY non-nil value breaks it: a table gives "arithmetic on a table", a number gives
+    # "index a nil value" (books is keyed by tid, never by position), and JSON null decodes to
+    # cjson.null which is truthy-as-userdata and still fails the arithmetic.
+    # The exception aborts the whole update(), so the slotTouchLayer.setTouchEnabled() call at the end
+    # of DeployView.update never runs and none of the head/mid/tail cells react to taps.
+    # Leaving the key out makes the guard fall through and the screen stays fully clickable.
+    $bk3 = '{"books":{' + ($parts -join ',') + '},"wuhun":{},"showBook":{}}'
+    # only advertise a book once the save really holds one at the 1-based position the client indexes
+    if ((H-Has $st 'ab1') -and (H-Has $st 'books')) {
+      $bks = @($st.books.PSObject.Properties)
+      $ix1 = [int]$st.ab1
+      if ($ix1 -ge 0 -and $ix1 -lt $bks.Count -and $bks.Count -gt 0) {
+        $bk3 = $bk3.TrimEnd('}') + ',"activeBook":' + $ix1 + '}'
+      }
+    }
+    return $bk3
   }
   # ---- qiyu ("jianghu huodong") ----
   # QiyuView iterates md.eventInfo with pairs(); each entry needs reward_config / startTime / endTime.
@@ -3113,66 +3486,29 @@ $script:handler = {
             if ($enemyTids -notcontains $tt) { $enemyTids += $tt }
           }
           for ($bi = 0; $bi -lt $enemyTids.Count; $bi++) {
-            $hj = H-HeroJ $enemyTids[$bi] ($bi + 2) 1 0 '[]' @{}
+            $enemyLv = [int]$st.heroLevel; if ($enemyLv -lt 1) { $enemyLv = 80 }
+            $enemyMul = 1.8
+            $hj = H-HeroJ $enemyTids[$bi] ($bi + 2) $enemyLv 0 '[]' @{}
             $o = $hj | ConvertFrom-Json
             $esk = ''
             if ($o.skill -and $o.skill.tid) { $esk = [string]$o.skill.tid }
-            $bt += [pscustomobject]@{ side = 2; slot = ($bi + 1); hp = [int]$o.hp; dex = [int]$o.dex; ap = [int]$o.ap; dp = [int]$o.dp; sk = $esk; j = ('"' + [string]$enemyTids[$bi] + '"') }
+            $bt += [pscustomobject]@{ side = 2; slot = ($bi + 1); lv = [int]$enemyLv
+              hp = [int]([int]$o.hp * $enemyMul); dex = [int]([int]$o.dex * $enemyMul)
+              ap = [int]([int]$o.ap * $enemyMul); dp = [int]([int]$o.dp * $enemyMul)
+              hr = [int]$o.hr; dr = [int]$o.dr; chr = [int]$o.chr; crr = [int]$o.crr; cm = [int]$o.cm; mp = [int]$o.mp
+        sap = [double]$o.skill_add_ap; tuxi = [double]$o.tuxi; random = [double]$o.random
+        zhansha = [double]$o.zhansha; podan = [double]$o.podan; houjia = [double]$o.houjia
+        hard = [double]$o.hard; jianding = [double]$o.jianding; lianji = [double]$o.lianji
+        absorb_add_rate = [double]$o.absorb_add_rate; absorb_add_dp = [double]$o.absorb_add_dp
+        absorb_del_rate = [double]$o.absorb_del_rate; absorb_del_dp = [double]$o.absorb_del_dp
+        poji = [double]$o.poji; xixue = [double]$o.xixue; hunhou = [double]$o.hunhou; huti = [double]$o.huti
+              sk = $esk; j = ('"' + [string]$enemyTids[$bi] + '"') }
           }
         }
-        $hpNow = @{}
-        foreach ($u in $bt) { $hpNow["$($u.side):$($u.slot)"] = $u.hp }
-        $roundsJ = @()
-        for ($r = 1; $r -le 12; $r++) {
-          $alive1 = @($bt | Where-Object { $_.side -eq 1 -and $hpNow["$($_.side):$($_.slot)"] -gt 0 })
-          $alive2 = @($bt | Where-Object { $_.side -eq 2 -and $hpNow["$($_.side):$($_.slot)"] -gt 0 })
-          if ($alive1.Count -eq 0 -or $alive2.Count -eq 0) { break }
-          $order = @($bt | Where-Object { $hpNow["$($_.side):$($_.slot)"] -gt 0 } | Sort-Object -Property dex -Descending)
-          $acts = @()
-          foreach ($a in $order) {
-            $ahp = $hpNow["$($a.side):$($a.slot)"]
-            if ($ahp -le 0) { continue }
-            $targets = @($bt | Where-Object { $_.side -ne $a.side -and $hpNow["$($_.side):$($_.slot)"] -gt 0 })
-            if ($targets.Count -eq 0) { break }
-            $tg = $targets[$rnd.Next($targets.Count)]
-            $kind = 'normal'
-            if ($a.sk -and $rnd.Next(100) -lt 35) { $kind = $a.sk }
-            $thp = $hpNow["$($tg.side):$($tg.slot)"]
-            # target entry = [slot, dmg, hpAfter (<0 = dead), maxHp, hdcr flags, attackerHp, attackerMaxHp]
-            # hdcr is a STRING of flags: 1=hit(0=dodge) 2=crit 3=huajie 4=random 5=lianji 6=xixue 7=zhansha ...
-            $crit = '0'
-            if ($rnd.Next(100) -lt 20) { $crit = '1' }
-            # damage = attack (+-10%) minus half the target's defence, at least 15% of attack;
-            # a skill hits x1.6, a crit x1.5
-            $dmg = [Math]::Max($a.ap * 0.15, $a.ap * (0.9 + 0.2 * $rnd.NextDouble()) - $tg.dp * 0.5)
-            if ($kind -ne 'normal') { $dmg = $dmg * 1.6 }
-            if ($crit -eq '1') { $dmg = $dmg * 1.5 }
-            $dmg = [Math]::Max(1, [int]$dmg)
-            if ($a.side -eq 1) {
-              # the player always wins: from round 4 on every hit of ours finishes its target
-              if ($r -ge 4 -and $dmg -lt $thp) { $dmg = $thp }
-              if ($dmg -ge $thp) { $dmg = $thp + [Math]::Max(1, [int]($tg.hp * 0.1 * $rnd.NextDouble())) }
-            } else {
-              # ... and the enemy never lands a killing blow (target keeps at least 1 hp)
-              if ($dmg -ge $thp) { $dmg = [Math]::Max(0, $thp - 1) }
-            }
-            $after = $thp - $dmg
-            $hpNow["$($tg.side):$($tg.slot)"] = $after
-            $kindJ = '"normal"'
-            if ($kind -ne 'normal') { $kindJ = '"' + $kind + '"' }
-            $hdcr = '"1' + $crit + '0000000000000"'
-            $acts += '[' + $a.side + ',' + $kindJ + ',' + $a.slot + ',[[' + $tg.slot + ',' + $dmg + ',' + $after + ',' + $tg.hp + ',' + $hdcr + ',' + $ahp + ',' + $a.hp + ']]]'
-          }
-          if ($acts.Count -gt 0) { $roundsJ += '[' + ($acts -join ',') + ']' }
-        }
-        $h1 = @(); for ($bi = 0; $bi -lt 7; $bi++) { $u = $bt | Where-Object { $_.side -eq 1 -and $_.slot -eq ($bi + 1) }; if ($u) { $h1 += $u.j } else { $h1 += 'null' } }
-        $h2 = @(); for ($bi = 0; $bi -lt 7; $bi++) { $u = $bt | Where-Object { $_.side -eq 2 -and $_.slot -eq ($bi + 1) }; if ($u) { $h2 += $u.j } else { $h2 += 'null' } }
-        $bar1 = @(); foreach ($x in $h1) { if ($x -eq 'null') { $bar1 += 'null' } else { $bar1 += '1' } }
-        $bar2 = @(); foreach ($x in $h2) { if ($x -eq 'null') { $bar2 += 'null' } else { $bar2 += '1' } }
-        $heroesJ = '[[' + ($h1 -join ',') + '],[' + ($h2 -join ',') + ']]'
-        $barJ = '[[' + ($bar1 -join ',') + '],[' + ($bar2 -join ',') + ']]'
-        $roundsStr = '[' + ($roundsJ -join ',') + ']'
-        $resp = '{"success":true,"win":1,"star":3,"chiefBonus":{"coins":' + $addCoins + ',"exp":' + $addExp + '},"chief":' + (H-Chief $st) + ',"chiefLevelUp":' + $chiefUp + ',"updatedHeroes":' + $heroJ + ',"heroExps":' + $heroExpsJ + ',"levelUpHeroes":' + $lvHeroJ + ',"enemyName":"str_' + $lid + '_name","heroes":' + $heroesJ + ',"neiliHeroes":[[],[]],"initLifeBar":' + $barJ + ',"rounds":' + $roundsStr + ',"campaign":' + $camp + ',"campaignRaidsNum":10,"bonus":[{' + $drop + '}],"str_bonus":[],"teaching":[],"combatNum":1,"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $roundsStr = H-SimBattle $bt
+        $simWin = [int]$script:simWin
+        $hhJ = H-BattleHeroes $bt
+        $resp = '{"success":true,"win":' + $simWin + ',"star":3,"chiefBonus":{"coins":' + $addCoins + ',"exp":' + $addExp + '},"chief":' + (H-Chief $st) + ',"chiefLevelUp":' + $chiefUp + ',"updatedHeroes":' + $heroJ + ',"heroExps":' + $heroExpsJ + ',"levelUpHeroes":' + $lvHeroJ + ',"enemyName":"str_' + $lid + '_name",' + $hhJ + ',"neiliHeroes":[[],[]],"rounds":' + $roundsStr + ',"campaign":' + $camp + ',"campaignRaidsNum":10,"bonus":[{' + $drop + '}],"str_bonus":[],"teaching":[],"combatNum":1,"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         H-Log "pve combat reply zid=$zid lid=$lid raidType=$raid drops: $dropLog chiefLv=$($st.level) heroLv=$($st.heroLevel)"
       }
       # ---------------- arena (lunjian) / rob / grudge rivals, chat ----------------
@@ -3246,6 +3582,7 @@ $script:handler = {
         if (-not $rival) { $rival = $rv[0] }
         $rep = H-ArenaReplay $st ([string]$rival.id)
         $gain = [int](20 + $rng.Next(30))
+        if ($script:simWin -eq 0) { $gain = 0 }
         $aw = 0; if (H-Has $st 'awn') { $aw = [int]$st.awn }
         H-Prop $st 'awn' ($aw + 1)
         $atf = 0; if (H-Has $st 'atf') { $atf = [int]$st.atf }
@@ -3253,7 +3590,7 @@ $script:handler = {
         # beating someone above us takes their place (they and everyone between slide down one)
         $bd = H-ArenaBoard $st
         $oldMe = [int]$bd.me; $newMe = $oldMe
-        foreach ($x in $bd.rows) { if (([string]$x.r.id -eq [string]$rival.id) -and ([int]$x.pos -lt $oldMe)) { $newMe = [int]$x.pos } }
+        if ($script:simWin -eq 1) { foreach ($x in $bd.rows) { if (([string]$x.r.id -eq [string]$rival.id) -and ([int]$x.pos -lt $oldMe)) { $newMe = [int]$x.pos } } }
         H-Prop $st 'rk' ($newMe - 1)
         $hr = $newMe - 1; if ((H-Has $st 'hrk') -and ([int]$st.hrk -lt $hr)) { $hr = [int]$st.hrk }
         H-Prop $st 'hrk' $hr
@@ -3272,7 +3609,7 @@ $script:handler = {
         foreach ($x in $bd2.rows) {
           if ([string]$x.r.id -like 'RT*') { $t10j2 += (H-RivalJ $x.r $x.pos) } else { $norj2 += (H-RivalJ $x.r $x.pos) }
         }
-        $resp = '{"success":true,"win":1,"arenaScoreAward":' + $gain + ',"arena":' + (H-ArenaJ2 $st) + ',"top10":[' + ($t10j2 -join ',') + '],"rivals":[' + ($norj2 -join ',') + '],"enemyName":"' + [string]$rival.name + '",' + $rep + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":0,"exp":0},"neiliHeroes":[[],[]],"bonus":[],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
+        $resp = '{"success":true,"win":' + $script:simWin + ',"arenaScoreAward":' + $gain + ',"arena":' + (H-ArenaJ2 $st) + ',"top10":[' + ($t10j2 -join ',') + '],"rivals":[' + ($norj2 -join ',') + '],"enemyName":"' + [string]$rival.name + '",' + $rep + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":0,"exp":0},"neiliHeroes":[[],[]],"bonus":[],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
         H-Log "arena combat vs $eid ($($rival.mainHero)) win rank $oldMe -> $newMe score+$gain"
       }
       if ($type -eq 138) {
@@ -3407,14 +3744,15 @@ $script:handler = {
         $bt = @()
         foreach ($u in (H-DeployUnits $st)) { if ($u) { $bt += $u } }
         $lvl = 0; if (H-Has $rival 'level') { $lvl = [int]$rival.level }
-        foreach ($u in (H-PvpUnits @([string]$rival.mainHero) $lvl)) { if ($u) { $bt += $u } }
-        if (@($bt | Where-Object { $_.side -eq 2 }).Count -eq 0) { foreach ($u in (H-PvpUnits @('HA002', 'HB113') $lvl)) { if ($u) { $bt += $u } } }
+        foreach ($u in (H-RivalUnits $rival 1.8)) { if ($u) { $bt += $u } }
+        # H-RivalUnits always fields at least five heroes, so the empty-side fallback is gone
         $rounds = H-SimBattle $bt
         $hh = H-BattleHeroes $bt
         $steal = [int](2000 + $rng.Next(8000))
+        if ($script:simWin -eq 0) { $steal = 0 }
         $st.coins = [int64]$st.coins + $steal
         H-Save $st
-        $resp = '{"success":true,"win":1,' + $hh + ',"rounds":' + $rounds + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":' + $steal + ',"exp":0},"neiliHeroes":[[],[]],"bonus":[{"coins":{"tid":"IM001","count":' + $steal + '}}],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
+        $resp = '{"success":true,"win":' + $script:simWin + ',' + $hh + ',"rounds":' + $rounds + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":' + $steal + ',"exp":0},"neiliHeroes":[[],[]],"bonus":[{"coins":{"tid":"IM001","count":' + $steal + '}}],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
         H-Log "rob combat vs $eid ($($rival.mainHero)) win coins+$steal"
       }
       if ($type -eq 90) {
@@ -3444,14 +3782,14 @@ $script:handler = {
         $bt = @()
         foreach ($u in (H-DeployUnits $st)) { if ($u) { $bt += $u } }
         $lvl = 0; if (H-Has $rival 'level') { $lvl = [int]$rival.level }
-        foreach ($u in (H-PvpUnits @([string]$rival.mainHero) $lvl)) { if ($u) { $bt += $u } }
-        if (@($bt | Where-Object { $_.side -eq 2 }).Count -eq 0) { foreach ($u in (H-PvpUnits @('HA002', 'HB113') $lvl)) { if ($u) { $bt += $u } } }
+        foreach ($u in (H-RivalUnits $rival 1.8)) { if ($u) { $bt += $u } }
+        # H-RivalUnits always fields at least five heroes, so the empty-side fallback is gone
         $rounds = H-SimBattle $bt
         $hh = H-BattleHeroes $bt
         $gain = [int](100 + $rng.Next(400))
         $st.coins = [int64]$st.coins + $gain
         H-Save $st
-        $resp = '{"success":true,"win":1,' + $hh + ',"rounds":' + $rounds + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":' + $gain + ',"exp":0},"neiliHeroes":[[],[]],"bonus":[{"coins":{"tid":"IM001","count":' + $gain + '}}],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
+        $resp = '{"success":true,"win":' + $script:simWin + ',' + $hh + ',"rounds":' + $rounds + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":' + $gain + ',"exp":0},"neiliHeroes":[[],[]],"bonus":[{"coins":{"tid":"IM001","count":' + $gain + '}}],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
         H-Log "rival fight vs $eid win coins+$gain"
       }
       if ($type -eq 82) {
@@ -3630,12 +3968,13 @@ $script:handler = {
         $pool = @($HeroTids | Where-Object { ([string]$_) -ne [string]$st.hero })
         if ($pool.Count -eq 0) { $pool = @('HA002','HB113','HC208') }
         $en = @()
-        while ($en.Count -lt 3 -and $pool.Count -gt 0) { $t = [string]$pool[$rng.Next($pool.Count)]; if ($en -notcontains $t) { $en += $t } }
-        foreach ($u in (H-PvpUnits $en $lv)) { if ($u) { $bt += $u } }
+        while ($en.Count -lt 6 -and $pool.Count -gt 0) { $t = [string]$pool[$rng.Next($pool.Count)]; if ($en -notcontains $t) { $en += $t } }
+        foreach ($u in (H-PvpUnits $en $lv 1.8)) { if ($u) { $bt += $u } }
         $rounds = H-SimBattle $bt
         $hh = H-BattleHeroes $bt
         $rp = 0; if (H-Has $st 'srp') { $rp = [int]$st.srp }
         $gain = [int](30 + $rng.Next(50))
+        if ($script:simWin -eq 0) { $gain = 0 }
         H-Prop $st 'srp' ($rp + $gain)
         $ap = 0; if (H-Has $st 'sap') { $ap = [int]$st.sap }
         H-Prop $st 'sap' ($ap + 1)
@@ -3647,7 +3986,7 @@ $script:handler = {
         # me.* is merged into md.summit by the client: rank(Points) / ap / combatNum / winNum must all be there
         $cnNew = $cn + 1
         $meJ = '{"rank":' + ($rp + $gain) + ',"ap":' + ($ap + 1) + ',"combatNum":' + $cnNew + ',"winNum":' + $cnNew + '}'
-        $resp = '{"success":true,"win":1,"summit":' + (H-SummitJ $st) + ',"me":' + $meJ + ',"joinNum":' + [int]$st.sjn + ',' + $hh + ',"rounds":' + $rounds + ',"chief":' + (H-Chief $st) + ',"neiliHeroes":[[],[]]' + $tail
+        $resp = '{"success":true,"win":' + $script:simWin + ',"summit":' + (H-SummitJ $st) + ',"me":' + $meJ + ',"joinNum":' + [int]$st.sjn + ',' + $hh + ',"rounds":' + $rounds + ',"chief":' + (H-Chief $st) + ',"neiliHeroes":[[],[]]' + $tail
         H-Log "summit combat win rankPoints $rp -> $($rp + $gain) combatNum=$cnNew"
       }
       if ($type -eq 309 -or $type -eq 311 -or $type -eq 310) {
