@@ -730,7 +730,7 @@ $script:handler = {
     $rm = 0; $dm = 0
     if ($st.PSObject.Properties.Name -contains 'renMoney') { $rm = [int64]$st.renMoney }
     if ($st.PSObject.Properties.Name -contains 'duMoney') { $dm = [int64]$st.duMoney }
-    return '{"id":"10001","name":"\u65e0\u540d\u4fa0\u5ba2","level":' + $st.level + ',"exp":' + $st.exp + ',"coins":' + $st.coins + ',"gold":' + $st.credits + ',"credits":' + $st.credits + ',"vipLevel":' + $vip + ',"quanyizhi":0,"quanyizhi_total":0,"quanyizhi_can_use":0,"quanyizhi_consume":0,"lastChangeTime":0,"ren_money":' + $rm + ',"du_money":' + $dm + ',"zone":' + $script:cz + ',"tili":100,"yuanqi":100,"qiyuLvups":[],"qiyuLvupsMax":0,"collectedQiyuLvups":[],"chickenEatStatus":{"1":"AlreadyEaten","2":"AlreadyEaten"},"lastEatChickenTime":0}'
+    return '{"id":"10001","name":"\u65e0\u540d\u4fa0\u5ba2","level":' + $st.level + ',"exp":' + $st.exp + ',"coins":1000000000,"gold":10000000,"credits":10000000,"vipLevel":' + $vip + ',"quanyizhi":0,"quanyizhi_total":0,"quanyizhi_can_use":0,"quanyizhi_consume":0,"lastChangeTime":0,"ren_money":' + $rm + ',"du_money":' + $dm + ',"zone":' + $script:cz + ',"tili":100,"yuanqi":100,"qiyuLvups":[],"qiyuLvupsMax":0,"collectedQiyuLvups":[],"chickenEatStatus":{"1":"AlreadyEaten","2":"AlreadyEaten"},"lastEatChickenTime":0}'
   }
   function H-Hero($st) {
     return (H-HeroJ $st.hero 1 $st.heroLevel $st.heroExp (H-Eids $st $st.hero) (H-EquipBonus $st $st.hero))
@@ -1050,13 +1050,15 @@ $script:handler = {
     if ($rank -le 10) { $lv = [int][Math]::Min(400, $lv * 1.2) }
     return [pscustomobject]@{ id = ('R' + $kind + ('{0:d3}' -f $idx)); name = $nm; mainHero = $mt; level = $lv; rank = $rank; arenaLevel = [Math]::Max(1, $rank) }
   }
-  function H-RivalJ($r) {
+  function H-RivalJ($r, $pos = 0) {
     # main_hero_awaked must be a BOOLEAN false: 0 is truthy in Lua and would send the client looking
     # for the "awakened" hero asset (awake_hero cfg), which has no entry for an ordinary hero.
-    # The rival detail panel is FormationInfoView: its initSlots/initInfo read playerData.slots
-    # (TOP level, not formation.slots), playerData.formation.{tid,level}, the win/lose tallies,
-    # and rivalData.arenaExp + rivalData.arenaLevel for the level progress bar.
-    return '{"id":"' + $r.id + '","name":"' + $r.name + '","mainHero":"' + $r.mainHero + '","main_hero_awaked":false,"arenaLevel":' + [int]$r.arenaLevel + ',"arenaExp":0,"rank":' + [int]$r.rank + ',"arenaRank":' + [int]$r.rank + ',"level":' + [int]$r.level + ',"score":' + [int]([Math]::Max(100, 3000 - 40 * [int]$r.rank)) + ',"win":300,"lose":0,"draw":0,"heimaNum":0,"totalValue":999999,"chief":{"id":"' + $r.id + '","name":"' + $r.name + '","zone":1,' + '"level":' + [int]$r.level + '},"slots":["' + $r.mainHero + '",null,null,null,null,null,null],"formation":{"tid":"FA000","level":1,"slots":["' + $r.mainHero + '",null,null,null,null,null,null]}}'
+    # The detail panel is FormationInfoView (playerData.slots / formation.tid at TOP level,
+    # win/lose/draw/heimaNum/totalValue for the win rate); the rank row additionally reads
+    # vipLevel, arenaExp, arenaLevel and arenaLastRank (nil arenaLastRank = "arithmetic on a nil value").
+    # $pos = the 1-based board position (see H-ArenaBoard); without it the stored sort key is shown.
+    $rkv = [int]$r.rank; if ([int]$pos -gt 0) { $rkv = [int]$pos }
+    return '{"id":"' + $r.id + '","name":"' + $r.name + '","mainHero":"' + $r.mainHero + '","main_hero_awaked":false,"vipLevel":9,"arenaLevel":' + [int]$r.arenaLevel + ',"arenaExp":0,"rank":' + $rkv + ',"arenaRank":' + $rkv + ',"arenaLastRank":' + $rkv + ',"level":' + [int]$r.level + ',"score":' + [int]([Math]::Max(100, 3000 - 40 * $rkv)) + ',"win":300,"lose":0,"draw":0,"heimaNum":0,"totalValue":999999,"chief":{"id":"' + $r.id + '","name":"' + $r.name + '","zone":1,' + '"level":' + [int]$r.level + '},"slots":["' + $r.mainHero + '",null,null,null,null,null,null],"formation":{"tid":"FA000","level":1,"slots":["' + $r.mainHero + '",null,null,null,null,null,null]}}'
   }
   function H-RivalsEnsure($st) {
     if (-not ($st.PSObject.Properties.Name -contains 'ar') -or -not $st.ar -or @($st.ar).Count -lt 9) {
@@ -1068,15 +1070,86 @@ $script:handler = {
     }
     return , @($st.ar)
   }
-  # arena block: rank / score kept on the save (rk / sw)
+  # arena board: the rivals keep their stored order (rank = sort key only) and we sit at our own
+  # 0-based rank "rk"; every row gets a unique 1-based position. A save without "rk" starts at the
+  # bottom so there is something to climb.
+  function H-ArenaBoard($st) {
+    $rv = H-RivalsEnsure $st
+    $rvS = @($rv | Sort-Object { [int]$_.rank })
+    $me = $rvS.Count + 1
+    if (H-Has $st 'rk') { $me = [int]$st.rk + 1 }
+    if ($me -lt 1) { $me = 1 }
+    if ($me -gt ($rvS.Count + 1)) { $me = $rvS.Count + 1 }
+    $rows = @(); $bi = 0
+    foreach ($r in $rvS) { $bi++; $p = $bi; if ($bi -ge $me) { $p = $bi + 1 }; $rows += [pscustomobject]@{ r = $r; pos = $p } }
+    return [pscustomobject]@{ me = $me; rows = $rows }
+  }
+  # arena block sent with every arena reply
   function H-ArenaJ2($st) {
-    $rk = 0; if (H-Has $st 'rk') { $rk = [int]$st.rk }
-    $sw = 0; if (H-Has $st 'shengwang') { $sw = [int64]$st.shengwang }
+    $bd = H-ArenaBoard $st
+    $rk = [int]$bd.me - 1
+    $hrk = $rk; if ((H-Has $st 'hrk') -and ([int]$st.hrk -lt $hrk)) { $hrk = [int]$st.hrk }
+    # score is the reputation constant, never the save value (arena fights must not move it)
+    $sw = [int64]10000000000
     $win = 0; $lose = 0; $tf = 0
     if (H-Has $st 'awn') { $win = [int]$st.awn }
     if (H-Has $st 'als') { $lose = [int]$st.als }
     if (H-Has $st 'atf') { $tf = [int]$st.atf }
-    return '{"exp":0,"score":' + $sw + ',"level":1,"rank":' + $rk + ',"times":' + $tf + ',"timesLeft":0,"remainFights":5,"lastUpdateTime":0,"win":' + $win + ',"lose":' + $lose + ',"dailyRank":0,"highestLevel":1,"highestRank":' + $rk + ',"arenaLevel":1,"collectedBonusTids":[],"globalBonuses":[],"lastCollectDaiyRankTime":0,"lastCombatTime":0}'
+    # collectedBonusTids is read as a MAP: collected[tid] ~= nil means already taken
+    $cb = '{}'
+    if (H-Has $st 'abon') {
+      $cp = @(); foreach ($t in @($st.abon)) { $cp += ('"' + [string]$t + '":true') }
+      if ($cp.Count -gt 0) { $cb = '{' + ($cp -join ',') + '}' }
+    }
+    # globalBonuses is a MAP tid -> how many are left (isBonusGone when <= 0)
+    $gp = @()
+    foreach ($tbl in @('rankBonus', 'levelBonus')) {
+      $row2 = H-CfgRow 'arenaGlobalBonus' $tbl
+      if ($row2) {
+        foreach ($pp in $row2.PSObject.Properties) {
+          $tot = 0; try { $tot = [int]$pp.Value.total_num } catch {}
+          if ($tot -lt 1) { $tot = 1 }
+          $gp += ('"' + [string]$pp.Name + '":' + $tot)
+        }
+      }
+    }
+    $gb = '{' + ($gp -join ',') + '}'
+    $lctm = 0; if (H-Has $st 'lct') { $lctm = [int64]$st.lct }
+    # the client lets you claim again whenever lastCollectDaiyRankTime < resetTime, and every reply
+    # carries resetTime = now, so a claim made today is reported as "tomorrow" to keep it greyed out
+    if ($lctm -gt 0) {
+      $d1 = [DateTimeOffset]::FromUnixTimeSeconds($lctm).LocalDateTime.Date
+      if ($d1 -eq [DateTime]::Now.Date) { $lctm = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 86400 }
+    }
+    # highestLevel only gates the level rewards; keep it at the top condition so they are all claimable
+    return '{"exp":0,"score":' + $sw + ',"level":1,"rank":' + $rk + ',"times":' + $tf + ',"timesLeft":0,"remainFights":5,"lastUpdateTime":0,"win":' + $win + ',"lose":' + $lose + ',"dailyRank":' + $rk + ',"highestLevel":60,"highestRank":' + $hrk + ',"arenaLevel":1,"collectedBonusTids":' + $cb + ',"globalBonuses":' + $gb + ',"lastCollectDaiyRankTime":' + $lctm + ',"lastCombatTime":0}'
+  }
+  # one battle report of us vs a rival, as the INNER fragment "heroes":..,"initLifeBar":..,"rounds":..
+  # (the caller adds the braces and whatever else its reply needs)
+  # the rest of a replayData object after the H-ArenaReplay fragment: CombatFightScene indexes
+  # combatInfo.chief.name for the left name plate and combatInfo.enemyName for the right one
+  function H-ArenaReplayTail($st, $eid) {
+    $rv = H-RivalsEnsure $st
+    $nm = ''
+    foreach ($r in $rv) { if ([string]$r.id -eq [string]$eid) { $nm = [string]$r.name } }
+    if (-not $nm) { $nm = [string]$rv[0].name }
+    # names are stored as \uXXXX escape text, so they go into the JSON as they are
+    $nm = $nm.Replace('"', '')
+    return ',"win":1,"enemyName":"' + $nm + '","chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":0,"exp":0},"neiliHeroes":[[],[]],"bonus":[],"str_bonus":[],"teaching":[],"combatNum":1'
+  }
+  function H-ArenaReplay($st, $eid) {
+    $rv = H-RivalsEnsure $st
+    $rival = $null
+    foreach ($r in $rv) { if ([string]$r.id -eq [string]$eid) { $rival = $r } }
+    if (-not $rival) { $rival = $rv[0] }
+    $bt = @()
+    foreach ($u in (H-DeployUnits $st)) { if ($u) { $bt += $u } }
+    $lvl = 0; if (H-Has $rival 'level') { $lvl = [int]$rival.level }
+    foreach ($u in (H-PvpUnits @([string]$rival.mainHero) $lvl)) { if ($u) { $bt += $u } }
+    if (@($bt | Where-Object { $_.side -eq 2 }).Count -eq 0) { foreach ($u in (H-PvpUnits @('HA002', 'HB113', 'HC208') $lvl)) { if ($u) { $bt += $u } } }
+    $rounds = H-SimBattle $bt
+    $hh = H-BattleHeroes $bt
+    return ($hh + ',"rounds":' + $rounds)
   }
   # ---- raid ("fuben huodong") subsystem ----
   # md.raid is a flat map that the client shallow-merges; RaidUtil reads curIndex / difficulty and the
@@ -1541,7 +1614,7 @@ $script:handler = {
         $storyJ = 'false'; if ($st.hero) { $storyJ = 'true' }
         $record = '{"version":1,"storyPlayed":' + $storyJ + ',"campaignRaidsNum":10,"dailySignUp":{"lastTime":0},"jianzhong":{"leftNum":0},"nextPickTimes":[0,0,0],"remainPicks":[5,1,1],"firstPaidPick":{"A":true,"B":true,"firstFree":true},"tenPicksValue":0,"continuousRewards":{"rewards":{}},"ftueDone":true,"login":{"creditBonus":0,"totalLoginDays":1}}'
         $mtree = '{"in_time":0,"normal_times":0,"prayer_times":0,"left_boxes":0,"last_prayer_bonus":0,"redeemed_pkg":[],"activity":1,"end_time":' + ($now + 86400 * 7) + ',"boxes":[],"conf":{"max_times":3,"max_cond":3,"special":false,"free_times":0,"vip_free_times":0,"prayer_credits":0,"normal_credits":0,"effects":[],"items":{"1":{"limit":1,"name":"str_yuanbao","icon":"icn_yuanbb3"}},"week_day":0,"day_time":0}}'
-        $resp = '{"success":true,"chief":' + $chief + ',"openStores":{},"record":' + $record + ',"campaigns":' + $camps + ',"moneyTree":' + $mtree + ',"jianghu":{"code":"WXQ001","invited":[],"redeemed_bonus":[],"can_redeem":[]},"summit":' + (H-SummitJ $st) + ',"juxian":{"soulPoint":0,"duration":0,"lastUpdateTime":0},"zhuwei":' + (H-ZwJ $st) + ',"vip":{"packageItem":{},"normalItem":{},"vipItem":{},"freeHeroes":[]},"tianxia":{"no_season_config":true,"season_begin_time":0,"season_end_time":0},"xuezhan":{"totalFights":0,"stars":{},"numScrolls":{},"lastFightTime":0,"dailyLimit":0,"attGiven":{},"attributes":[],"tripleBonus":{}},"yudong":{"lastUpdateTime":0,"leftNum":0,"opened":true,"ticket":0,"freeRefreshNum":0,"useRefreshNum":0,"storeItemRecord":{},"tools":{},"attributes":{}},"newyueka":{"cards":["newyk004"],"totalCredits":18000,"surplusTime":0},"arena":' + (H-ArenaJ $st) + ',"xiulian":' + (H-XiulianJ $st) + ',"cantloss":{"yuanshen":0,"nextBossTid":"","curBossTid":"","bossStatus":"","nextBossSpawnTime":0,"bossExpireTime":0},"heroes":' + $heroesJ + $slotsJ + $slots2J + ',"items":' + (H-BagJ $st.items) + ',"limitedItems":{},"newyuekaItems":{},"equips":' + $equipsJ + ',"timedEquips":{},"skills":' + (H-ListJ $st.skills 'H-SkillJ') + ',"formations":' + (H-ListJ $st.forms 'H-FormJ') + $(if ($st.fid) { ',"currentFid":"' + [string]$st.fid + '"' } else { '' }) + ',"parts":' + (H-BagJ $st.parts) + ',"doubleGems":{},"soulStones":' + (H-StonesJ $st) + ',"gems":' + (H-BagJ $st.gems) + ',"koujues":' + $koujuesJ + ',"koujueSlots":[],"souls":' + (H-BagJ $st.souls) + ',"bookStore":' + (H-BookStoreJ $st) + ',"eventInfo":' + (H-EventInfoJ $st) + ',"dailyChargeReward":{"enabled":false},"trade":{},"dailySignUp":{"level":1},"activity":{},"quests":' + (H-QuestsJ $st $false) + ',"questCounters":{},"dailyQuests":' + (H-DailyQuestsJ $st $false) + ',"dailyQuestCounters":{},"oldPlayerQuests":{},"oldPlayerCounters":{},"friends":[],"rivals":[],"mails":[],"fights":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $resp = '{"success":true,"chief":' + $chief + ',"openStores":{},"notification":{"pvp":0,"arena":0,"system":0,"personal":0},"record":' + $record + ',"campaigns":' + $camps + ',"moneyTree":' + $mtree + ',"jianghu":{"code":"WXQ001","invited":[],"redeemed_bonus":[],"can_redeem":[]},"summit":' + (H-SummitJ $st) + ',"juxian":{"soulPoint":0,"duration":0,"lastUpdateTime":0},"zhuwei":' + (H-ZwJ $st) + ',"vip":{"packageItem":{},"normalItem":{},"vipItem":{},"freeHeroes":[]},"tianxia":{"no_season_config":true,"season_begin_time":0,"season_end_time":0},"xuezhan":{"totalFights":0,"stars":{},"numScrolls":{},"lastFightTime":0,"dailyLimit":0,"attGiven":{},"attributes":[],"tripleBonus":{}},"yudong":{"lastUpdateTime":0,"leftNum":0,"opened":true,"ticket":0,"freeRefreshNum":0,"useRefreshNum":0,"storeItemRecord":{},"tools":{},"attributes":{}},"newyueka":{"cards":["newyk004"],"totalCredits":18000,"surplusTime":0},"arena":' + (H-ArenaJ $st) + ',"xiulian":' + (H-XiulianJ $st) + ',"cantloss":{"yuanshen":0,"nextBossTid":"","curBossTid":"","bossStatus":"","nextBossSpawnTime":0,"bossExpireTime":0},"heroes":' + $heroesJ + $slotsJ + $slots2J + ',"items":' + (H-BagJ $st.items) + ',"limitedItems":{},"newyuekaItems":{},"equips":' + $equipsJ + ',"timedEquips":{},"skills":' + (H-ListJ $st.skills 'H-SkillJ') + ',"formations":' + (H-ListJ $st.forms 'H-FormJ') + $(if ($st.fid) { ',"currentFid":"' + [string]$st.fid + '"' } else { '' }) + ',"parts":' + (H-BagJ $st.parts) + ',"doubleGems":{},"soulStones":' + (H-StonesJ $st) + ',"gems":' + (H-BagJ $st.gems) + ',"koujues":' + $koujuesJ + ',"koujueSlots":[],"souls":' + (H-BagJ $st.souls) + ',"bookStore":' + (H-BookStoreJ $st) + ',"eventInfo":' + (H-EventInfoJ $st) + ',"dailyChargeReward":{"enabled":false},"trade":{},"dailySignUp":{"level":1},"activity":{},"quests":' + (H-QuestsJ $st $false) + ',"questCounters":{},"dailyQuests":' + (H-DailyQuestsJ $st $false) + ',"dailyQuestCounters":{},"oldPlayerQuests":{},"oldPlayerCounters":{},"friends":[],"rivals":[],"mails":[],"fights":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         H-Log "gamedata reply hero=$($st.hero) level=$($st.level) credits=$($st.credits) equips=$($eqParts.Count) campaigns=$camps"
       }
       if ($type -eq 62) {
@@ -3103,22 +3176,48 @@ $script:handler = {
         H-Log "pve combat reply zid=$zid lid=$lid raidType=$raid drops: $dropLog chiefLv=$($st.level) heroLv=$($st.heroLevel)"
       }
       # ---------------- arena (lunjian) / rob / grudge rivals, chat ----------------
+      if ($type -eq 104) {
+        # rpcInspecPlayer {zone, id}: PlayerHeroView needs reply.heroes[1] to be a full hero object
+        # (same shape the battle replies use), otherwise it shows "no such player".
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $pid2 = ''; if ($rq -and (H-Has $rq 'id')) { $pid2 = [string]$rq.id }
+        $hj2 = ''; $nm2 = ''; $lv2 = 1
+        $rv2 = H-RivalsEnsure $st
+        $rvv = $null
+        foreach ($r in $rv2) { if ([string]$r.id -eq $pid2) { $rvv = $r } }
+        if ($rvv) {
+          $hj2 = H-HeroJ ([string]$rvv.mainHero) 1 ([int]$rvv.level) 0 '[]' @{}
+          $nm2 = [string]$rvv.name; $lv2 = [int]$rvv.level
+        } else {
+          $hj2 = H-HeroAny $st ([string]$st.hero)
+          $nm2 = '\u65e0\u540d\u4fa0\u5ba2'; $lv2 = [int]$st.level
+        }
+        # the view passes the whole reply around as that player's "md": isHeroDeployed walks
+        # md.slots[1..7], the skill / equip tabs look ids up in md.skills / md.equips
+        $hid2 = ''; if ($hj2 -match '"id":"?([^",}]+)"?') { $hid2 = $Matches[1] }
+        $sl2 = '["' + $hid2 + '",null,null,null,null,null,null]'
+        $resp = '{"success":true,"heroes":[' + $hj2 + '],"slots":' + $sl2 + ',"skills":{},"equips":{},"bag":{},"books":{},"zhuwei":{"slots":[],"positions":[],"saved_slots":[]},"koujueSlots":[],"name":"' + $nm2 + '","level":' + $lv2 + $tail
+        H-Log "inspect player $pid2"
+      }
       if ($type -eq 136) {
         # rpcGetArenaRivals {top10}: the 10 ranked + 9 normal opponents the arena platform shows
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
-        $rv = H-RivalsEnsure $st
+        $bd = H-ArenaBoard $st
         H-Save $st
-        $t10 = @(); $t10j = @()
-        $nor = @(); $norj = @()
-        foreach ($r in $rv) {
-          if ([string]$r.id -like 'RT*') { $t10 += $r; $t10j += (H-RivalJ $r) } else { $nor += $r; $norj += (H-RivalJ $r) }
+        $t10j = @(); $norj = @()
+        foreach ($x in $bd.rows) {
+          if ([string]$x.r.id -like 'RT*') { $t10j += (H-RivalJ $x.r $x.pos) } else { $norj += (H-RivalJ $x.r $x.pos) }
         }
         $resp = '{"success":true,"arena":' + (H-ArenaJ2 $st) + ',"top10":[' + ($t10j -join ',') + '],"rivals":[' + ($norj -join ',') + ']' + $tail
-        H-Log "arena rivals: top10=$($t10.Count) normal=$($nor.Count)"
+        H-Log "arena rivals: top10=$($t10j.Count) normal=$($norj.Count) me=$($bd.me)"
       }
       if ($type -eq 137) {
-        # rpcArenaCombat: fight the chosen rival, always win, rank/score improve.
+        # rpcArenaCombat: fight the chosen rival, always win. Currencies are not touched here
+        # (the save pins them on load and the replies carry the constants) - only wins/clashes,
+        # our rank and the fight log change.
         # The request shape varies: sometimes {enemyId, data}, sometimes only the rival object
         # as "data" (the client echoes back the row we handed it), so accept either.
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
@@ -3127,59 +3226,70 @@ $script:handler = {
         $eid = ''
         if ($rq) {
           if (H-Has $rq 'enemyId' -and $rq.enemyId) { $eid = [string]$rq.enemyId }
+          elseif (H-Has $rq 'data' -and $rq.data -and (H-Has $rq.data 'chief') -and $rq.data.chief -and (H-Has $rq.data.chief 'id')) { $eid = [string]$rq.data.chief.id }
           elseif (H-Has $rq 'data' -and $rq.data -and (H-Has $rq.data 'id')) { $eid = [string]$rq.data.id }
           elseif (H-Has $rq 'id' -and $rq.id) { $eid = [string]$rq.id }
+        }
+        # the echoed row can fail ConvertFrom-Json (it is whatever table the client holds), so fall
+        # back to picking the id straight out of the text: "chief":{..."id":"RN002"...}
+        if (-not $eid) {
+          $mm = [regex]::Match([string]$json, '"chief"\s*:\s*\{[^{}]*"id"\s*:\s*"([^"]+)"')
+          if ($mm.Success) { $eid = $mm.Groups[1].Value }
+        }
+        if (-not $eid) {
+          $mm = [regex]::Match([string]$json, '"enemyId"\s*:\s*"([^"]+)"')
+          if ($mm.Success) { $eid = $mm.Groups[1].Value }
         }
         $rv = H-RivalsEnsure $st
         $rival = $null
         foreach ($r in $rv) { if ([string]$r.id -eq $eid) { $rival = $r } }
         if (-not $rival) { $rival = $rv[0] }
-        # both line-ups, then the shared simulation
-        $bt = @()
-        foreach ($u in (H-DeployUnits $st)) { if ($u) { $bt += $u } }
-        $lvl = 0; if (H-Has $rival 'level') { $lvl = [int]$rival.level }
-        foreach ($u in (H-PvpUnits @([string]$rival.mainHero) $lvl)) { if ($u) { $bt += $u } }
-        if (@($bt | Where-Object { $_.side -eq 2 }).Count -eq 0) { foreach ($u in (H-PvpUnits @('HA002', 'HB113', 'HC208') $lvl)) { if ($u) { $bt += $u } } }
-        $rounds = H-SimBattle $bt
-        $hh = H-BattleHeroes $bt
-        # reward: arena score (silver reputation) + credits; rank climbs toward the beaten rival's
+        $rep = H-ArenaReplay $st ([string]$rival.id)
         $gain = [int](20 + $rng.Next(30))
-        if (H-Has $st 'shengwang') { $st.shengwang = [int64]$st.shengwang + $gain } else { $st | Add-Member -NotePropertyName shengwang -NotePropertyValue $gain -Force }
-        $credits = [int](100 + $rng.Next(200))
-        $st.credits = [int64]$st.credits + $credits
         $aw = 0; if (H-Has $st 'awn') { $aw = [int]$st.awn }
         H-Prop $st 'awn' ($aw + 1)
         $atf = 0; if (H-Has $st 'atf') { $atf = [int]$st.atf }
         H-Prop $st 'atf' ($atf + 1)
-        $oldRank = 0; if (H-Has $st 'rk') { $oldRank = [int]$st.rk }
-        $newRank = [int]$rival.rank
-        if ($oldRank -eq 0 -or $newRank -lt $oldRank) { H-Prop $st 'rk' $newRank } else { $newRank = $oldRank }
-        # the beaten rival drops below us
-        foreach ($r in $rv) { if ([string]$r.id -eq [string]$rival.id) { H-Prop $r 'rank' ([int]$newRank + 1) } }
-        H-Prop $st 'ar' $rv
+        # beating someone above us takes their place (they and everyone between slide down one)
+        $bd = H-ArenaBoard $st
+        $oldMe = [int]$bd.me; $newMe = $oldMe
+        foreach ($x in $bd.rows) { if (([string]$x.r.id -eq [string]$rival.id) -and ([int]$x.pos -lt $oldMe)) { $newMe = [int]$x.pos } }
+        H-Prop $st 'rk' ($newMe - 1)
+        $hr = $newMe - 1; if ((H-Has $st 'hrk') -and ([int]$st.hrk -lt $hr)) { $hr = [int]$st.hrk }
+        H-Prop $st 'hrk' $hr
+        # fight log row: ArenaHistoryNode reads type / time / opponentId / playerInfo.{name,level} /
+        # context.{lost,arenaExp,arenaScore,arenaLevel}
+        $fr = '{"type":"arena","time":' + $now + ',"opponentId":"' + [string]$rival.id + '","playerInfo":{"id":"' + [string]$rival.id + '","name":"' + [string]$rival.name + '","level":' + [int]$rival.level + ',"mainHero":"' + [string]$rival.mainHero + '"},"context":{"lost":false,"arenaExp":0,"arenaScore":' + $gain + ',"arenaLevel":0}}'
+        $af = @(); if (H-Has $st 'af') { $af = @($st.af) }
+        $af = @($fr) + $af
+        if ($af.Count -gt 20) { $af = $af[0..19] }
+        H-Prop $st 'af' $af
         H-Save $st
         # The client rebuilds the arena platform from this reply (replaceRival reads top10 + rivals),
         # so hand both lists back or the view is left with nil slots on return.
-        $rvNow = H-RivalsEnsure $st
+        $bd2 = H-ArenaBoard $st
         $t10j2 = @(); $norj2 = @()
-        foreach ($r in $rvNow) {
-          if ([string]$r.id -like 'RT*') { $t10j2 += (H-RivalJ $r) } else { $norj2 += (H-RivalJ $r) }
+        foreach ($x in $bd2.rows) {
+          if ([string]$x.r.id -like 'RT*') { $t10j2 += (H-RivalJ $x.r $x.pos) } else { $norj2 += (H-RivalJ $x.r $x.pos) }
         }
-        $resp = '{"success":true,"win":1,"arenaScoreAward":' + $gain + ',"arena":' + (H-ArenaJ2 $st) + ',"top10":[' + ($t10j2 -join ',') + '],"rivals":[' + ($norj2 -join ',') + '],"enemyName":"",' + $hh + ',"rounds":' + $rounds + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":0,"exp":0},"neiliHeroes":[[],[]],"bonus":[{"credits":{"tid":"IM002","count":' + $credits + '}}],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
-        H-Log "arena combat vs $eid ($($rival.mainHero)) win rank $oldRank -> $newRank score+$gain credits+$credits"
+        $resp = '{"success":true,"win":1,"arenaScoreAward":' + $gain + ',"arena":' + (H-ArenaJ2 $st) + ',"top10":[' + ($t10j2 -join ',') + '],"rivals":[' + ($norj2 -join ',') + '],"enemyName":"' + [string]$rival.name + '",' + $rep + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":0,"exp":0},"neiliHeroes":[[],[]],"bonus":[],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
+        H-Log "arena combat vs $eid ($($rival.mainHero)) win rank $oldMe -> $newMe score+$gain"
       }
       if ($type -eq 138) {
-        # rpcGetArenaList {page}: the ranking board (our entry first, then the rivals).
-        # rows carry arenaRank (1-based); the reply's own arenaRank is 1-based too.
+        # rpcGetArenaList {page}: one row per position with us inserted at our own place, so no two
+        # rows share a number and the row views get every field they format (arenaRank / arenaExp /
+        # arenaLevel / vipLevel / arenaLastRank).
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
-        $rv = H-RivalsEnsure $st
-        $rk = 0; if (H-Has $st 'rk') { $rk = [int]$st.rk }
-        $sw = 0; if (H-Has $st 'shengwang') { $sw = [int64]$st.shengwang }
-        $me = $rk + 1
-        $rows = @()
-        $rows += ('{"arenaRank":' + $me + ',"rank":' + $rk + ',"name":"\u65e0\u540d\u4fa0\u5ba2","mainHero":"' + [string]$st.hero + '","main_hero_awaked":false,"arenaLevel":1,"score":' + $sw + ',"id":"ME","level":' + [int]$st.heroLevel + ',"isSelf":true}')
-        foreach ($r in $rv) { $rows += (H-RivalJ $r) }
+        $bd = H-ArenaBoard $st
+        $me = [int]$bd.me
+        $selfRow = '{"arenaRank":' + $me + ',"rank":' + $me + ',"name":"\u65e0\u540d\u4fa0\u5ba2","mainHero":"' + [string]$st.hero + '","main_hero_awaked":false,"vipLevel":26,"arenaLevel":1,"arenaExp":0,"arenaLastRank":' + $me + ',"score":10000000000,"id":"ME","level":' + [int]$st.heroLevel + ',"isSelf":true}'
+        $rows = @(); $done = $false
+        foreach ($x in $bd.rows) {
+          if (-not $done -and [int]$x.pos -gt $me) { $rows += $selfRow; $done = $true }
+          $rows += (H-RivalJ $x.r $x.pos)
+        }
+        if (-not $done) { $rows += $selfRow }
         $resp = '{"success":true,"arenaRank":' + $me + ',"players":[' + ($rows -join ',') + '],"pageCount":1,"currentPage":0,"totalPage":1,"arena":' + (H-ArenaJ2 $st) + $tail
         H-Log "arena list: $($rows.Count) rows me=$me"
       }
@@ -3190,11 +3300,23 @@ $script:handler = {
         $resp = '{"success":true,"arena":' + (H-ArenaJ2 $st) + $tail
       }
       if ($type -eq 141) {
-        # rpcGetArenaHistory: our own fight log (kept on the save as af => {list:[...]})
+        # rpcGetArenaHistory: the callback writes reply.fights into md.arenaFights and reply.rivals
+        # into md.arenaRivals - it never reads a "history" key. The newest row also carries a
+        # replayData so its review button has something to play.
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
         $list = @(); if (H-Has $st 'af') { $list = @($st.af) }
-        $resp = '{"success":true,"history":[' + (($list | ForEach-Object { $_ }) -join ',') + '],"arena":' + (H-ArenaJ2 $st) + $tail
+        $outF = @(); $fi = 0
+        foreach ($row7 in $list) {
+          $s7 = [string]$row7
+          if ($fi -eq 0 -and $s7 -match '"opponentId":"([^"]+)"' -and $s7.EndsWith('}')) {
+            $rep7 = H-ArenaReplay $st $Matches[1]
+            $s7 = $s7.Substring(0, $s7.Length - 1) + ',"replayData":{' + $rep7 + (H-ArenaReplayTail $st $Matches[1]) + '}}'
+          }
+          $outF += $s7; $fi++
+        }
+        $resp = '{"success":true,"fights":[' + ($outF -join ',') + '],"rivals":[],"arena":' + (H-ArenaJ2 $st) + $tail
+        H-Log "arena history rows=$($list.Count)"
       }
       if ($type -eq 172) {
         # rpcRegisterLunjianAudience: spectator entry, nothing to do
@@ -3203,19 +3325,64 @@ $script:handler = {
         $resp = '{"success":true,"arena":' + (H-ArenaJ2 $st) + $tail
       }
       if ($type -eq 173) {
-        # rpcViewAranaCombat: replay a fight we already know about (nothing recorded) -> empty report
-        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
-        $resp = '{"success":false' + $tail
-      }
-      if ($type -eq 174 -or $type -eq 175) {
-        # rpcRedeemDailyRankBonus / rpcRedeemArenaGlobalBonus: hand out credits
+        # rpcViewAranaCombat {playerId, zone}: the "view report" button on a rank row opens
+        # CombatScene with reply.replayData, so return a real report instead of success:false.
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
-        $cr = [int](500 + $rng.Next(500))
-        $st.credits = [int64]$st.credits + $cr
+        $rq3 = $null; try { $rq3 = $json | ConvertFrom-Json } catch {}
+        $pid3 = ''; if ($rq3 -and (H-Has $rq3 'playerId')) { $pid3 = [string]$rq3.playerId }
+        if (-not $pid3) { $pid3 = 'ME' }
+        $rep3 = H-ArenaReplay $st $pid3
+        $resp = '{"success":true,"replayData":{' + $rep3 + (H-ArenaReplayTail $st $pid3) + '}' + $tail
+        H-Log "arena replay $pid3"
+      }
+      if ($type -eq 174 -or $type -eq 175) {
+        # rpcRedeemDailyRankBonus / rpcRedeemArenaGlobalBonus: grant what the cfg table says so the
+        # popup matches the reward panel, then remember it (lct = last claim time, abon = claimed
+        # global tids) so a claimed bonus shows as collected.
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $bon = @()
+        if ($type -eq 174) {
+          $rank = [int](H-ArenaBoard $st).me
+          $row4 = $null
+          for ($bi2 = 1; $bi2 -le 400; $bi2++) {
+            $k4 = 'ARB' + $bi2.ToString('D5')
+            $c4 = H-CfgRow 'arbonusDict' $k4
+            if (-not $c4) { break }
+            $rs = [int]$c4.rs; $re = [int]$c4.re
+            if ($rank -ge $rs -and $rank -le $re) { $row4 = $c4; break }
+          }
+          if ($row4) {
+            foreach ($it in @($row4.items)) {
+              foreach ($g in @(H-Grant $st ([string]$it.tid) ([int64]$it.num))) { if ($g) { $bon += ('{' + $g + '}') } }
+            }
+          }
+          H-Prop $st 'lct' ([int64]$now)
+          H-Log "arena daily rank bonus rank=$rank granted=$($bon.Count)"
+        } else {
+          $tid4 = ''
+          $rq4 = $null; try { $rq4 = $json | ConvertFrom-Json } catch {}
+          if ($rq4 -and (H-Has $rq4 'bonusTid')) { $tid4 = [string]$rq4.bonusTid }
+          if ($rq4 -and -not $tid4 -and (H-Has $rq4 'tid')) { $tid4 = [string]$rq4.tid }
+          foreach ($tbl4 in @('rankBonus', 'levelBonus')) {
+            $row5 = H-CfgRow 'arenaGlobalBonus' $tbl4
+            if ($row5 -and $tid4 -and (H-Has $row5 $tid4)) {
+              foreach ($it in @($row5.$tid4.items)) {
+                foreach ($g in @(H-Grant $st ([string]$it.tid) ([int64]$it.num))) { if ($g) { $bon += ('{' + $g + '}') } }
+              }
+              $ab = @(); if (H-Has $st 'abon') { $ab = @($st.abon) }
+              $has = $false; foreach ($t6 in $ab) { if ([string]$t6 -eq $tid4) { $has = $true } }
+              if (-not $has) { $ab += $tid4 }
+              H-Prop $st 'abon' $ab
+              H-Log "arena global bonus $tid4 granted=$($bon.Count)"
+            }
+          }
+        }
+        # the two pinned currencies stay exactly where they are, whatever the reward table adds
+        $st.coins = [int64]1000000000; $st.credits = [int64]10000000
         H-Save $st
-        $resp = '{"success":true,"arena":' + (H-ArenaJ2 $st) + ',"chief":' + (H-Chief $st) + ',"bonus":[{"credits":{"tid":"IM002","count":' + $cr + '}}]' + $tail
-        H-Log "arena bonus type=$type credits+$cr"
+        $resp = '{"success":true,"arena":' + (H-ArenaJ2 $st) + ',"chief":' + (H-Chief $st) + ',"bonus":[' + ($bon -join ',') + '],"allBonuses":[' + ($bon -join ',') + ']' + $tail
       }
       if ($type -eq 76) {
         # rpcGetRobRivals: the plunder list (uses the same rival pool)
@@ -3841,7 +4008,15 @@ $script:handler = {
           $resp = '{"success":true,"upgraded":false,"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         }
       }
-      if ($type -eq 97 -or $type -eq 1121) {
+      $isLogin97 = ([string]$json -match '"zone"|"token"|"deviceId"')
+      if ($type -eq 97 -and -not $isLogin97) {
+        # wire 97 without any login field is rpcGetPvpHistory (social view, rob tab), NOT the
+        # login (1121 -> 97): it must never touch the current zone, or opening the social view
+        # silently switches the save back to zone 1.
+        $resp = '{"success":true,"fights":[],"rivals":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        H-Log "pvp history (empty)"
+      }
+      if (($type -eq 97 -or $type -eq 1121) -and $isLogin97) {
         $rid = '10001'; $rtok = 'fake_session_10001'; $rname = 'wxqtest01'; $rzone = 1; $rguest = 'false'
         try {
           $rq = $json | ConvertFrom-Json
