@@ -93,6 +93,8 @@ $script:handler = {
   foreach ($pt in @('ID038', 'ID068', 'ID078', 'ID773', 'ID774')) { $script:pinItems[$pt] = 999 }
   # smelting stone (used by the equip smelt tab)
   $script:pinItems['ID003'] = 999
+  # refine / advance stones (jing lian / bai lian / qian lian / shen lian)
+  foreach ($pt in @('ID215', 'ID216', 'ID217', 'ID218')) { $script:pinItems[$pt] = 999 }
   # training ground: 3 random exercises (cfg xiulian.items, weighted by refresh_weight) + done flags
   function H-XiulianRoll($st) {
     $items = H-CfgRow 'xiulian' 'items'
