@@ -1299,12 +1299,26 @@ $script:handler = {
   # ---- heroine equip (xia nv pei shi, the NE* items) ------------------------------------
   # Save shape: $st.xneq = [{id, tid, level, exp, hid, slot}]  (hid+slot say which heroine wears it)
   # Worth of one piece: sum of its cfg bonus scaled by heroineValues (same rule as the heroine).
+  # heroine equip strengthening coefficient: cfg.heroineEquipsLevelup.ratio has one factor per grade
+  # (D 0.2 / C 0.5 / B 0.8 / A 1.0) and one per part type (hat 0.7 / earring 0.85 / belt 1.0).
+  # It scales the GROWTH of a piece, so a level-1 piece keeps the configured base value.
+  function H-XeRatio($c) {
+    if (-not $c) { return 1.0 }
+    $tab = $null; try { $tab = H-CfgRow 'heroineEquipsLevelup' 'ratio' } catch {}
+    if (-not $tab) { return 1.0 }
+    $r = 1.0
+    $g = ''; if (H-Has $c 'grade') { $g = [string]$c.grade }
+    $t = ''; if (H-Has $c 'type') { $t = [string]$c.type }
+    if ($g -and (H-Has $tab $g)) { $r = $r * [double]$tab.$g }
+    if ($t -and (H-Has $tab $t)) { $r = $r * [double]$tab.$t }
+    return $r
+  }
   function H-XeValue($c, $lv) {
     $val = 0.0
     if (-not $c -or -not $c.bonus) { return $val }
     foreach ($b in @($c.bonus)) {
       if (-not $b -or -not $b.att) { continue }
-      $amt = [double]$b.base + ([double]$b.growth * ($lv - 1))
+      $amt = [double]$b.base + ([double]$b.growth * ($lv - 1) * (H-XeRatio $c))
       $mul = 1.0
       $raw = H-CfgRaw 'heroineValues' ([string]$b.att)
       if ($raw) { $t2 = ([string]$raw).Trim(); if ($t2 -like '<raw>*') { $t2 = $t2.Substring(5).Trim() }; if ($t2) { $mul = [double]$t2 } }
@@ -1320,7 +1334,7 @@ $script:handler = {
     if ($c -and $c.bonus) {
       foreach ($b in @($c.bonus)) {
         if (-not $b -or -not $b.att) { continue }
-        $amt = [double]$b.base + ([double]$b.growth * ($lv - 1))
+        $amt = [double]$b.base + ([double]$b.growth * ($lv - 1) * (H-XeRatio $c))
         $p += ('"' + [string]$b.att + '":' + [int][Math]::Round($amt))
       }
     }
@@ -1373,7 +1387,7 @@ $script:handler = {
       $lv = 1; if (H-Has $e 'level') { $lv = [int]$e.level }
       foreach ($b in @($c.bonus)) {
         if (-not $b -or -not $b.att) { continue }
-        $amt = [double]$b.base + ([double]$b.growth * ($lv - 1))
+        $amt = [double]$b.base + ([double]$b.growth * ($lv - 1) * (H-XeRatio $c))
         $out[[string]$b.att] = [double]$out[[string]$b.att] + $amt
       }
     }
