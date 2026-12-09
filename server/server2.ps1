@@ -93,6 +93,8 @@ $script:handler = {
   foreach ($pt in @('ID038', 'ID068', 'ID078', 'ID773', 'ID774')) { $script:pinItems[$pt] = 999 }
   # smelting stone (used by the equip smelt tab)
   $script:pinItems['ID003'] = 999
+  # every equip sits at max advance (jinjie) level
+  $script:eqTpCap = 20
   # refine / advance stones (jing lian / bai lian / qian lian / shen lian)
   foreach ($pt in @('ID215', 'ID216', 'ID217', 'ID218')) { $script:pinItems[$pt] = 999 }
   # training ground: 3 random exercises (cfg xiulian.items, weighted by refresh_weight) + done flags
@@ -234,6 +236,16 @@ $script:handler = {
               if ($kseen.ContainsKey($kk2)) { $ka[$ki2] = $null; $kdup = $true } else { $kseen[$kk2] = 1 }
             }
             if ($kdup) { H-Prop $o 'kjs' ($ka + (@($null) * (7 - $ka.Count))) ; $chg0 = $true }
+          }
+          # every equip is at max advance level
+          if ($o.PSObject.Properties.Name -contains 'equips') {
+            $tfix = $false
+            foreach ($eq0 in @($o.equips)) {
+              if (-not $eq0) { continue }
+              $tpv = 0; if ($eq0.PSObject.Properties.Name -contains 'tp') { $tpv = [int]$eq0.tp }
+              if ($tpv -ne $script:eqTpCap) { H-Prop $eq0 'tp' $script:eqTpCap; $tfix = $true }
+            }
+            if ($tfix) { $chg0 = $true }
           }
           # pin the biguan materials to their fixed count
           if ($script:pinItems) {
@@ -1143,9 +1155,9 @@ $script:handler = {
       $ma = $c.mainAttr
       $b = [int][Math]::Round([double]$ma.initMin + ([double]$ma.initMax - [double]$ma.initMin) * $rng.NextDouble())
       $g = [Math]::Round([double]$ma.upgradeMin + ([double]$ma.upgradeMax - [double]$ma.upgradeMin) * $rng.NextDouble(), 2)
-      $eq = [pscustomobject]@{ id = $id; tid = [string]$tid; value = [int]$c.value; attr = $b; mt = [string]$ma.type; grow = $g; ben = (H-J $c.benefit) }
+      $eq = [pscustomobject]@{ id = $id; tid = [string]$tid; value = [int]$c.value; attr = $b; mt = [string]$ma.type; grow = $g; ben = (H-J $c.benefit); tp = $script:eqTpCap }
     } else {
-      $eq = [pscustomobject]@{ id = $id; tid = [string]$tid; value = 500; attr = 50 }
+      $eq = [pscustomobject]@{ id = $id; tid = [string]$tid; value = 500; attr = 50; tp = $script:eqTpCap }
     }
     $st.equips = @($st.equips) + $eq
     return $eq
