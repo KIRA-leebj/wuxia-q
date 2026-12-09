@@ -1,0 +1,146 @@
+param([string]$HostName = "127.0.0.1", [int]$Port = 8081, [int]$Zone = 8, [string]$Dump = "", [string]$Tp = "", [string]$Lv = "", [string]$Syn = "", [string]$Friend = "")
+# Protocol probe: log in as one zone, ask for the whole game-data reply (51 rpcGetGameData) and
+# check the heroine / miji fields the heroine pages and the bu-zhen (deploy) screen read.
+# Pure ASCII on purpose (the server script must stay 0 non-ASCII bytes; this tool follows the rule).
+$key = [Text.Encoding]::ASCII.GetBytes('d30c2c41b808ab97')
+
+function RC4([byte[]]$data) {
+  $S = New-Object int[] 256
+  for ($i = 0; $i -lt 256; $i++) { $S[$i] = $i }
+  $j = 0
+  for ($i = 0; $i -lt 256; $i++) {
+    $j = ($j + $S[$i] + $key[$i % $key.Length]) -band 0xFF
+    $t = $S[$i]; $S[$i] = $S[$j]; $S[$j] = $t
+  }
+  $out = New-Object byte[] $data.Length
+  $i = 0; $j = 0
+  for ($n = 0; $n -lt $data.Length; $n++) {
+    $i = ($i + 1) -band 0xFF
+    $j = ($j + $S[$i]) -band 0xFF
+    $t = $S[$i]; $S[$i] = $S[$j]; $S[$j] = $t
+    $out[$n] = $data[$n] -bxor $S[($S[$i] + $S[$j]) -band 0xFF]
+  }
+  return , $out
+}
+function ReadN($st, [int]$n) {
+  $buf = New-Object byte[] $n
+  $got = 0
+  while ($got -lt $n) {
+    $r = $st.Read($buf, $got, $n - $got)
+    if ($r -le 0) { throw "socket closed" }
+    $got += $r
+  }
+  return , $buf
+}
+
+$c = New-Object System.Net.Sockets.TcpClient
+$c.Connect($HostName, $Port)
+$st = $c.GetStream()
+$number = 0
+
+function Send($type, $obj) {
+  $script:number++
+  $json = $obj | ConvertTo-Json -Compress
+  $payload = RC4 ([Text.Encoding]::UTF8.GetBytes($json))
+  $len = 11 + $payload.Length
+  $hdr = New-Object byte[] 11
+  $hdr[0] = ($len -shr 24) -band 0xFF; $hdr[1] = ($len -shr 16) -band 0xFF
+  $hdr[2] = ($len -shr 8) -band 0xFF; $hdr[3] = $len -band 0xFF
+  $hdr[4] = ($script:number -shr 24) -band 0xFF; $hdr[5] = ($script:number -shr 16) -band 0xFF
+  $hdr[6] = ($script:number -shr 8) -band 0xFF; $hdr[7] = $script:number -band 0xFF
+  $hdr[8] = ($type -shr 8) -band 0xFF; $hdr[9] = $type -band 0xFF
+  $hdr[10] = 2
+  $st.Write($hdr, 0, 11)
+  $st.Write($payload, 0, $payload.Length)
+  $st.Flush()
+}
+function Recv() {
+  $lh = ReadN $st 4
+  $len = [int]$lh[0]*16777216 + [int]$lh[1]*65536 + [int]$lh[2]*256 + [int]$lh[3]
+  $rest = ReadN $st ($len - 4)
+  $n = [int]$rest[0]*16777216 + [int]$rest[1]*65536 + [int]$rest[2]*256 + [int]$rest[3]
+  $t = [int]$rest[4]*256 + [int]$rest[5]
+  $e = $rest[6]
+  $raw = $rest[7..($rest.Length - 1)]
+  if ($e -eq 2) { $raw = RC4 $raw }
+  return @{ type = $t; json = [Text.Encoding]::UTF8.GetString($raw) }
+}
+
+Send 97 @{ platform='android'; zone=$Zone; id='10001'; isGuest=$false; deviceId='xnprobe'; token='fake_session_10001'; clientTime=0; location='cn'; channelId='1'; market=''; sdk='quick' } | Out-Null
+$r1 = Recv
+"login reply type=$($r1.type) len=$($r1.json.Length)"
+Send 51 @{} | Out-Null
+$r2 = Recv
+"game data reply type=$($r2.type) len=$($r2.json.Length)"
+if ($Dump) { Set-Content -Path $Dump -Value $r2.json -Encoding UTF8 }
+$md = $null
+try { $md = $r2.json | ConvertFrom-Json; "JSON parse: OK" } catch { "JSON parse: FAILED - $_"; $c.Close(); exit 1 }
+"--- heroine top level ---"
+"currentHeroine present = $($null -ne $md.currentHeroine) value=[$($md.currentHeroine)]"
+$hn = @($md.heroines.PSObject.Properties)
+"heroines count = $($hn.Count)  tids = $(($hn | ForEach-Object { $_.Name }) -join ',')"
+if ($hn.Count -gt 0) {
+  $first = $hn[0].Value
+  "heroine[$($hn[0].Name)] keys = $((@($first.PSObject.Properties | ForEach-Object { $_.Name })) -join ',')"
+  "  benefit keys = $((@($first.benefit.PSObject.Properties | ForEach-Object { $_.Name })) -join ',')"
+  "  bonusType=[$($first.bonusType)] bonusType2=[$($first.bonusType2)] bonus=[$($first.bonus)] bonus2=[$($first.bonus2)]"
+  "  bonusTp count = $(@($first.bonusTp).Count)  bonusTp2 count = $(@($first.bonusTp2).Count)"
+  "  equips count = $(@($first.equips).Count)  equips[0] = $(($first.equips[0] | ConvertTo-Json -Compress -Depth 4))"
+  "  friendship_benefit table = $($null -ne $first.friendship_benefit)  suit_benefit table = $($null -ne $first.suit_benefit)"
+}
+"--- heroine equips ---"
+$xe = @($md.heroineEquips.PSObject.Properties)
+"heroineEquips count = $($xe.Count)"
+foreach ($e in $xe) {
+  "  $($e.Name): tid=$($e.Value.tid) level=$($e.Value.level) benefit=$(($e.Value.benefit | ConvertTo-Json -Compress)) hid=[$($e.Value.hid)] slot=$($e.Value.slot)"
+}
+"heroineEquipShards present = $($null -ne $md.heroineEquipShards)"
+"--- book store ---"
+$bks = $md.bookStore.books
+"books type = $($bks.GetType().Name)  count = $(@($bks).Count)"
+"activeBook present = $($null -ne $md.bookStore.activeBook) value=[$($md.bookStore.activeBook)]"
+$bi = 1
+foreach ($b in @($bks)) { "  [$bi] tid=$($b.tid) name=[$($b.name)] level=$($b.level) locked=$($b.locked)"; $bi++ }
+"--- summit ---"
+"summit.heroines count = $(@($md.summit.heroines.PSObject.Properties).Count)"
+$t1 = @($md.summit.teams)[0]
+"teams count = $(@($md.summit.teams).Count)"
+"teams[0] keys = $((@($t1.PSObject.Properties | ForEach-Object { $_.Name })) -join ',')"
+"teams[0].currentFid=[$($t1.currentFid)] currentHeroine=[$($t1.currentHeroine)]"
+"teams[0].bookStore.books count = $(@($t1.bookStore.books).Count)"
+if ($Tp) {
+  Send 322 @{ hid = $Tp } | Out-Null
+  $r3 = Recv
+  "tp(322) reply type=$($r3.type) len=$($r3.json.Length)"
+  $r3.json.Substring(0, [Math]::Min(600, $r3.json.Length))
+  Send 51 @{} | Out-Null
+  $r4 = Recv
+  $md2 = $r4.json | ConvertFrom-Json
+  $h2 = $md2.heroines.$Tp
+  "after tp: tpLevel=$($h2.tpLevel) bonus=[$($h2.bonus)] bonus2=[$($h2.bonus2)] bonusType=[$($h2.bonusType)] value=$($h2.value)"
+}
+if ($Lv) {
+  Send 354 @{ id = $Lv } | Out-Null
+  $r5 = Recv
+  "354 reply type=$($r5.type): " + $r5.json.Substring(0, [Math]::Min(320, $r5.json.Length))
+  Send 356 @{ id = $Lv } | Out-Null
+  $r6 = Recv
+  "356 reply type=$($r6.type): " + $r6.json.Substring(0, [Math]::Min(320, $r6.json.Length))
+  Send 51 @{} | Out-Null
+  $r7 = Recv
+  $md3 = $r7.json | ConvertFrom-Json
+  $e2 = $md3.heroineEquips.$Lv
+  "after levelup: level=$($e2.level) exp=$($e2.exp) benefit=$(($e2.benefit | ConvertTo-Json -Compress)) value=$($e2.value)"
+}
+if ($Syn) {
+  Send 355 @{ tid = $Syn } | Out-Null
+  $r8 = Recv
+  "355 reply type=$($r8.type): " + $r8.json.Substring(0, [Math]::Min(320, $r8.json.Length))
+}
+if ($Friend) {
+  $parts = $Friend.Split(',')
+  Send 357 @{ hid = $parts[0]; tid = $parts[1]; num = [int]$parts[2] } | Out-Null
+  $r9 = Recv
+  "357 reply type=$($r9.type): " + $r9.json.Substring(0, [Math]::Min(360, $r9.json.Length))
+}
+$c.Close()

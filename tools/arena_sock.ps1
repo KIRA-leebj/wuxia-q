@@ -1,4 +1,4 @@
-param([string]$HostName = "127.0.0.1", [int]$Port = 8081, [string]$Enemy = "RN001")
+param([string]$HostName = "127.0.0.1", [int]$Port = 8081, [string]$Enemy = "RN001", [int]$Zone = 8, [string]$Dump = "")
 # Replay what the client does for one arena challenge: login (97), refresh (136), fight (137) x2.
 $key = [Text.Encoding]::ASCII.GetBytes('d30c2c41b808ab97')
 
@@ -67,7 +67,7 @@ function Recv() {
   return $json
 }
 
-Send 97 @{ platform='android'; zone=8; id='10001'; isGuest=$false; deviceId='socktest'; token='fake_session_10001'; clientTime=0; location='cn'; channelId='1'; market=''; sdk='quick' } | Out-Null
+Send 97 @{ platform='android'; zone=$Zone; id='10001'; isGuest=$false; deviceId='socktest'; token='fake_session_10001'; clientTime=0; location='cn'; channelId='1'; market=''; sdk='quick' } | Out-Null
 $null = Recv
 Send 136 @{ clientTime = 0; top10 = $true } | Out-Null
 $j = Recv | ConvertFrom-Json
@@ -78,7 +78,7 @@ $data = $rival | ConvertTo-Json -Depth 5 -Compress
 
 for ($k = 1; $k -le 2; $k++) {
   Send 137 @{ enemyId = $rival.id; data = ($data | ConvertFrom-Json) } | Out-Null
-  $r = Recv | ConvertFrom-Json
+  $raw137 = Recv; if ($Dump) { Set-Content -Path $Dump -Value $raw137 -Encoding UTF8 }; $r = $raw137 | ConvertFrom-Json
   "fight ${k}: success=$($r.success) msg=$($r.msg) score=$($r.arena.score) rank=$($r.arena.rank) remainFights=$($r.arena.remainFights) win=$($r.arena.win)"
   if ($r.combat) { "  combat rounds=" + @($r.combat.rounds).Count }
 }

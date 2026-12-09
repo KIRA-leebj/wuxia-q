@@ -11,14 +11,24 @@ param(
 # on every call because MuMu renumbers them on each restart.
 $root = Split-Path -Parent $PSScriptRoot
 $adb = "C:\Program Files\Netease\MuMu\nx_main\adb.exe"
-# MuMu adb port: ask mumu-cli for the running instance, fall back to the classic default.
+# MuMu adb port: ask mumu-cli for the running instances, then pick the one that is actually
+# running our game (an Onmyoji instance may be the first one in the list), fall back to 16416.
 $dev = "127.0.0.1:16416"
 $mumuCli = "C:\Program Files\Netease\MuMu\nx_main\mumu-cli.exe"
 if (Test-Path $mumuCli) {
   try {
     $mi = (& $mumuCli info --vmindex all 2>$null | Out-String) | ConvertFrom-Json
     $running = @($mi.PSObject.Properties | Where-Object { $_.Value.is_android_started -and $_.Value.adb_port })
-    if ($running.Count -gt 0) { $dev = "127.0.0.1:$($running[0].Value.adb_port)" }
+    $ports = @($running | ForEach-Object { [int]$_.Value.adb_port })
+    if ($ports -contains 16416) { $dev = "127.0.0.1:16416" }
+    elseif ($ports.Count -gt 0) {
+      foreach ($pt in $ports) {
+        $d2 = "127.0.0.1:$pt"
+        $act = (& $adb -s $d2 shell "dumpsys activity activities | grep -m1 topResumedActivity" 2>$null) -join ''
+        if ($act -match 'com\.wxqzmhscb\.mly') { $dev = $d2; break }
+        if (-not $dev -or $dev -eq "127.0.0.1:16416") { $dev = $d2 }
+      }
+    }
   } catch {}
 }
 $disp = 0; $cur = 0
