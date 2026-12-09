@@ -150,6 +150,10 @@ $script:handler = {
   # rolls can be exercised against the maxed test line-up
   $script:noSkill = $false
   if ($env:WXQ_NOSKILL -eq '1') { $script:noSkill = $true }
+  # test-only switch: WXQ_HPX=<n> multiplies every battle unit's hp, which lets a stalemate (and the
+  # juezhan / neili scene) actually happen with the maxed test save that would otherwise one-shot
+  $script:hpX = 1.0
+  if ($env:WXQ_HPX) { $v = 0.0; [void][double]::TryParse([string]$env:WXQ_HPX, [ref]$v); if ($v -gt 0) { $script:hpX = $v } }
 
   function H-StatePath {
     # multi-account: every game zone ("zone" 2..N) gets its own save file; zone 1 keeps state.json
@@ -1651,7 +1655,7 @@ $script:handler = {
       # xiulian_status is already folded into the stats by H-HeroJ; nothing to add here
       $out += [pscustomobject]@{
         side = 1; slot = ($bi + 1); lv = [int]$lv
-        hp = [int]$o.hp; dex = [int]$o.dex; ap = [int]$o.ap; dp = [int]$o.dp
+        hp = [int]([int]$o.hp * $script:hpX); dex = [int]$o.dex; ap = [int]$o.ap; dp = [int]$o.dp
         hr = [int]$o.hr; dr = [int]$o.dr; chr = [int]$o.chr; crr = [int]$o.crr; cm = [int]$o.cm; mp = [int]$o.mp
         sap = [double]$o.skill_add_ap; tuxi = [double]$o.tuxi; random = [double]$o.random
         zhansha = [double]$o.zhansha; podan = [double]$o.podan; houjia = [double]$o.houjia
@@ -1659,7 +1663,7 @@ $script:handler = {
         absorb_add_rate = [double]$o.absorb_add_rate; absorb_add_dp = [double]$o.absorb_add_dp
         absorb_del_rate = [double]$o.absorb_del_rate; absorb_del_dp = [double]$o.absorb_del_dp
         poji = [double]$o.poji; xixue = [double]$o.xixue; hunhou = [double]$o.hunhou; huti = [double]$o.huti
-        sk = $sk; j = ('"' + $tid + '"')
+        tid = $tid; sk = $sk; j = ('"' + $tid + '"')
         skl = (H-UnitSkills $o $tid $true); sar = [double]$o.skill_add_rate
       }
     }
@@ -1678,7 +1682,7 @@ $script:handler = {
       $sk = ''; if ($o.skill -and $o.skill.tid) { $sk = [string]$o.skill.tid }
       $out += [pscustomobject]@{
         side = 2; slot = ($i + 1); lv = [int]$level
-        hp = [int]([int]$o.hp * $mul); dex = [int]([int]$o.dex * $mul)
+        hp = [int](([int]$o.hp * $mul) * $script:hpX); dex = [int]([int]$o.dex * $mul)
         ap = [int]([int]$o.ap * $mul); dp = [int]([int]$o.dp * $mul)
         hr = [int]$o.hr; dr = [int]$o.dr; chr = [int]$o.chr; crr = [int]$o.crr; cm = [int]$o.cm; mp = [int]$o.mp
         sap = [double]$o.skill_add_ap; tuxi = [double]$o.tuxi; random = [double]$o.random
@@ -1687,7 +1691,7 @@ $script:handler = {
         absorb_add_rate = [double]$o.absorb_add_rate; absorb_add_dp = [double]$o.absorb_add_dp
         absorb_del_rate = [double]$o.absorb_del_rate; absorb_del_dp = [double]$o.absorb_del_dp
         poji = [double]$o.poji; xixue = [double]$o.xixue; hunhou = [double]$o.hunhou; huti = [double]$o.huti
-        sk = $sk; j = ('"' + [string]$t + '"')
+        tid = [string]$t; sk = $sk; j = ('"' + [string]$t + '"')
         skl = (H-UnitSkills $o ([string]$t) $false); sar = [double]$o.skill_add_rate
       }
       $i++
@@ -2023,8 +2027,30 @@ $script:handler = {
       $r2 = 0.0; foreach ($u in $left2) { $r2 += (1.0 * $hpNow["$($u.side):$($u.slot)"]) / [Math]::Max(1, $u.hp) }
       if (($r1 / $n1) -gt ($r2 / $n2)) { $win = 1 }
     }
+    # ---- juezhan (neili duel, "jue zhan jie duan") ---------------------------------------
+    # Neither line-up is wiped out => the tiebreaker is the inner-energy duel, which the client
+    # plays from combatInfo.neiliHeroes / neili (cl_src.lua 289034-289059, 332309-332350).
+    # Only a stalemate populates those arrays; a normal fight keeps [[],[]] so nothing changes.
+    # The side with the higher total surviving mp wins, hp ratio only breaks an mp tie.
+    $script:simNeili = ',"neiliHeroes":[[],[]]'
+    if ($left1.Count -gt 0 -and $left2.Count -gt 0) {
+      $mp1 = 0.0; $hp1 = 0.0; $ids1 = @()
+      foreach ($u in $left1) { $mp1 += [double]$u.mp; $hp1 += [double]$hpNow["$($u.side):$($u.slot)"]; if ($u.tid) { $ids1 += ('"' + [string]$u.tid + '"') } }
+      $mp2 = 0.0; $hp2 = 0.0; $ids2 = @()
+      foreach ($u in $left2) { $mp2 += [double]$u.mp; $hp2 += [double]$hpNow["$($u.side):$($u.slot)"]; if ($u.tid) { $ids2 += ('"' + [string]$u.tid + '"') } }
+      $script:simNeili = ',"neiliHeroes":[[' + ($ids1 -join ',') + '],[' + ($ids2 -join ',') + ']],"neili":[[' + $mp1 + ',' + $hp1 + '],[' + $mp2 + ',' + $hp2 + ']]'
+      if ($ids1.Count -eq 0 -or $ids2.Count -eq 0) { $script:simNeili = ',"neiliHeroes":[[],[]]' }
+      if ($mp1 -gt $mp2) { $win = 1 }
+      elseif ($mp1 -lt $mp2) { $win = 0 }
+      H-Log ("juezhan neili: ours mp=" + $mp1 + " hp=" + $hp1 + " | theirs mp=" + $mp2 + " hp=" + $hp2 + " -> win=" + $win)
+    }
     $script:simWin = $win
     return '[' + ($roundsJ -join ',') + ']'
+  }
+  # the neili fragment of the current fight (set by H-SimBattle)
+  function H-NeiliTail {
+    if ($script:simNeili) { return $script:simNeili }
+    return ',"neiliHeroes":[[],[]]'
   }
   # heroes / initLifeBar fragments of a combat reply, from the same unit list
   function H-BattleHeroes($bt) {
@@ -2326,7 +2352,7 @@ $script:handler = {
     if (-not $nm) { $nm = [string]$rv[0].name }
     # names are stored as \uXXXX escape text, so they go into the JSON as they are
     $nm = $nm.Replace('"', '')
-    return ',"win":' + [int]$script:simWin + ',"enemyName":"' + $nm + '","chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":0,"exp":0},"neiliHeroes":[[],[]],"bonus":[],"str_bonus":[],"teaching":[],"combatNum":1'
+    return ',"win":' + [int]$script:simWin + ',"enemyName":"' + $nm + '","chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":0,"exp":0}' + (H-NeiliTail) + ',"bonus":[],"str_bonus":[],"teaching":[],"combatNum":1'
   }
   # ---- heroine special-skill announcement for a fight -------------------------------------
   # The client plays the "xianv" effects at battle start from combatInfo.heroineBuff, which is
@@ -2334,8 +2360,13 @@ $script:handler = {
   # is our side, index 2 theirs). bonusType "fanzhen" is deliberately NOT announced: the client
   # plays the fanzhen effect per hit from hdcr bit 12 instead.
   function H-HeroineBuffJ($st) {
-    $ours = '[]'
-    $theirs = '[]'
+    # Every side must have FOUR elements: playLeftBuff/playRightBuff read [1]/[2] and
+    # playLeftBuff2/playRightBuff2 read [3]/[4], each looking the entry up in cfg.heroineBonuses.
+    # An empty or 2-element array makes those lookups run with a nil key and the following
+    # "str_heroine_" .. nil concatenation throws (which aborted the juezhan scene). "" is a
+    # harmless key: no cfg row, not_null() is false, nothing is drawn.
+    $ours = '["",0,"",0]'
+    $theirs = '["",0,"",0]'
     if ($st -and (H-Has $st 'curXn') -and $st.curXn) {
       $tid = [string]$st.curXn
       $hc = $null; try { $hc = H-CfgRow 'heroines' $tid } catch {}
@@ -2349,10 +2380,9 @@ $script:handler = {
         $arr2 = @(); if (H-Has $hc 'bonusTp2') { $arr2 = @($hc.bonusTp2) }
         if ($tp -gt 0 -and $rows.Count -ge $tp) { $v1 = [double]$rows[$tp - 1].bonus }
         if ($tp -gt 0 -and $arr2.Count -ge $tp) { $v2 = [double]$arr2[$tp - 1] }
-        $p = @()
-        if ($b1 -and $b1 -ne 'fanzhen') { $p += ('"' + $b1 + '"'); $p += ([string]$v1) }
-        if ($b2) { $p += ('"' + $b2 + '"'); $p += ([string]$v2) }
-        if ($p.Count -gt 0) { $ours = '[' + ($p -join ',') + ']' }
+        # fanzhen is played per hit from hdcr bit 12, never in the opening announcement
+        if ($b1 -eq 'fanzhen') { $b1 = ''; $v1 = 0 }
+        $ours = '["' + $b1 + '",' + $v1 + ',"' + $b2 + '",' + $v2 + ']'
       }
     }
     return ',"heroineBuff":[' + $ours + ',' + $theirs + ']'
@@ -5145,7 +5175,7 @@ $script:handler = {
           $dropLog = $dropLog + " slots=" + (($slots | Where-Object { $_ }) -join ',') + " heroUps=" + ($lvLog -join ',')
         }
         $camp = '{"tid":"' + $zid + '","levels":{"' + $lid + '":{"tid":"' + $lid + '","rating":' + $star + ',"lastTime":' + $now + ',"numLeft":99}},"tiliEaten":{}}'
-        $resp = '{"success":true,"win":' + $simWin + ',"star":' + $star + ',"chiefBonus":{"coins":' + $addCoins + ',"exp":' + $addExp + '},"chief":' + (H-Chief $st) + ',"chiefLevelUp":' + $chiefUp + ',"updatedHeroes":' + $heroJ + ',"heroExps":' + $heroExpsJ + ',"levelUpHeroes":' + $lvHeroJ + ',"enemyName":"str_' + $lid + '_name",' + $hhJ + ',"neiliHeroes":[[],[]],"rounds":' + $roundsStr + ',"campaign":' + $camp + ',"campaignRaidsNum":10,"bonus":[{' + $drop + '}],"str_bonus":[],"teaching":[],"combatNum":1,"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $resp = '{"success":true,"win":' + $simWin + ',"star":' + $star + ',"chiefBonus":{"coins":' + $addCoins + ',"exp":' + $addExp + '},"chief":' + (H-Chief $st) + ',"chiefLevelUp":' + $chiefUp + ',"updatedHeroes":' + $heroJ + ',"heroExps":' + $heroExpsJ + ',"levelUpHeroes":' + $lvHeroJ + ',"enemyName":"str_' + $lid + '_name",' + $hhJ + '' + (H-NeiliTail) + ',"rounds":' + $roundsStr + ',"campaign":' + $camp + ',"campaignRaidsNum":10,"bonus":[{' + $drop + '}],"str_bonus":[],"teaching":[],"combatNum":1,"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         H-Log "pve combat reply zid=$zid lid=$lid raidType=$raid drops: $dropLog chiefLv=$($st.level) heroLv=$($st.heroLevel)"
       }
       # ---------------- arena (lunjian) / rob / grudge rivals, chat ----------------
@@ -5306,7 +5336,7 @@ $script:handler = {
         $bd2 = H-ArenaBoard $st
         $t10j2 = @(); $norj2 = @()
         $al2 = H-ArenaLists $bd2; $t10j2 = @($al2.top); $norj2 = @($al2.nor)
-        $resp = '{"success":true,"win":' + $script:simWin + ',"arenaScoreAward":' + $gain + ',"arena":' + (H-ArenaJ2 $st) + ',"top10":[' + ($t10j2 -join ',') + '],"rivals":[' + ($norj2 -join ',') + '],"enemyName":"' + [string]$rival.name + '",' + $rep + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":0,"exp":0},"neiliHeroes":[[],[]],"bonus":[],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
+        $resp = '{"success":true,"win":' + $script:simWin + ',"arenaScoreAward":' + $gain + ',"arena":' + (H-ArenaJ2 $st) + ',"top10":[' + ($t10j2 -join ',') + '],"rivals":[' + ($norj2 -join ',') + '],"enemyName":"' + [string]$rival.name + '",' + $rep + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":0,"exp":0}' + (H-NeiliTail) + ',"bonus":[],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
         H-Log "arena combat vs $eid ($($rival.mainHero)) win rank $oldMe -> $newMe score+$gain"
       }
       if ($type -eq 138) {
@@ -5450,7 +5480,7 @@ $script:handler = {
         if ($script:simWin -eq 0) { $steal = 0 }
         $st.coins = [int64]$st.coins + $steal
         H-Save $st
-        $resp = '{"success":true,"win":' + $script:simWin + ',' + $hh + ',"rounds":' + $rounds + (H-HeroineBuffJ $st) + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":' + $steal + ',"exp":0},"neiliHeroes":[[],[]],"bonus":[{"coins":{"tid":"IM001","count":' + $steal + '}}],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
+        $resp = '{"success":true,"win":' + $script:simWin + ',' + $hh + ',"rounds":' + $rounds + (H-HeroineBuffJ $st) + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":' + $steal + ',"exp":0}' + (H-NeiliTail) + ',"bonus":[{"coins":{"tid":"IM001","count":' + $steal + '}}],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
         H-Log "rob combat vs $eid ($($rival.mainHero)) win coins+$steal"
       }
       if ($type -eq 90) {
@@ -5487,7 +5517,7 @@ $script:handler = {
         $gain = [int](100 + $rng.Next(400))
         $st.coins = [int64]$st.coins + $gain
         H-Save $st
-        $resp = '{"success":true,"win":' + $script:simWin + ',' + $hh + ',"rounds":' + $rounds + (H-HeroineBuffJ $st) + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":' + $gain + ',"exp":0},"neiliHeroes":[[],[]],"bonus":[{"coins":{"tid":"IM001","count":' + $gain + '}}],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
+        $resp = '{"success":true,"win":' + $script:simWin + ',' + $hh + ',"rounds":' + $rounds + (H-HeroineBuffJ $st) + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":' + $gain + ',"exp":0}' + (H-NeiliTail) + ',"bonus":[{"coins":{"tid":"IM001","count":' + $gain + '}}],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
         H-Log "rival fight vs $eid win coins+$gain"
       }
       if ($type -eq 82) {
@@ -5585,7 +5615,7 @@ $script:handler = {
           }
         }
         H-Save $st
-        $resp = '{"success":true,"raid":' + (H-RaidJ $st) + ',"drops":[' + ($drops -join ',') + '],"chief":' + (H-Chief $st) + ',' + $hh + ',"rounds":' + $rounds + (H-HeroineBuffJ $st) + ',"neiliHeroes":[[],[]]' + $tail
+        $resp = '{"success":true,"raid":' + (H-RaidJ $st) + ',"drops":[' + ($drops -join ',') + '],"chief":' + (H-Chief $st) + ',' + $hh + ',"rounds":' + $rounds + (H-HeroineBuffJ $st) + (H-NeiliTail) + $tail
         H-Log "raid fight type=$type level=$tid win idx->$idx left=$nl drops=$($drops.Count)"
       }
       if ($type -eq 250 -and $json -match '"tid"') {
@@ -5681,7 +5711,7 @@ $script:handler = {
         # me.* is merged into md.summit by the client: rank(Points) / ap / combatNum / winNum must all be there
         $cnNew = $cn + 1
         $meJ = '{"rank":' + ($rp + $gain) + ',"ap":' + ($ap + 1) + ',"combatNum":' + $cnNew + ',"winNum":' + $cnNew + '}'
-        $resp = '{"success":true,"win":' + $script:simWin + ',"summit":' + (H-SummitJ $st) + ',"me":' + $meJ + ',"joinNum":' + [int]$st.sjn + ',' + $hh + ',"rounds":' + $rounds + (H-HeroineBuffJ $st) + ',"chief":' + (H-Chief $st) + ',"neiliHeroes":[[],[]]' + $tail
+        $resp = '{"success":true,"win":' + $script:simWin + ',"summit":' + (H-SummitJ $st) + ',"me":' + $meJ + ',"joinNum":' + [int]$st.sjn + ',' + $hh + ',"rounds":' + $rounds + (H-HeroineBuffJ $st) + ',"chief":' + (H-Chief $st) + (H-NeiliTail) + $tail
         H-Log "summit combat win rankPoints $rp -> $($rp + $gain) combatNum=$cnNew"
       }
       if ($type -eq 309 -or $type -eq 311 -or $type -eq 310) {

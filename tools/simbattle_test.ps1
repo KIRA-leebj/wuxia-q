@@ -26,19 +26,33 @@ for ($i = $sbStart; $i -lt $lines.Count; $i++) {
 }
 if ($end -lt 0) { throw 'could not find the end of H-SimBattle' }
 $block = ($lines[$start..$end] -join "`r`n")
+# also pull H-NeiliTail (the juezhan fragment helper that follows H-SimBattle)
+$ntStart = Find-Line '^  function H-NeiliTail' $end
+if ($ntStart -ge 0) {
+  $d2 = 0; $seen2 = $false; $ntEnd = -1
+  for ($i = $ntStart; $i -lt $lines.Count; $i++) {
+    $code2 = ($lines[$i] -replace '#.*$', '')
+    foreach ($ch in $code2.ToCharArray()) {
+      if ($ch -eq '{') { $d2++; $seen2 = $true } elseif ($ch -eq '}') { $d2-- }
+    }
+    if ($seen2 -and $d2 -le 0) { $ntEnd = $i; break }
+  }
+  if ($ntEnd -gt 0) { $block = $block + "`r`n" + ($lines[$ntStart..$ntEnd] -join "`r`n") }
+}
 $tmp = Join-Path $env:TEMP ('simbattle_' + [guid]::NewGuid().ToString('N') + '.ps1')
 [System.IO.File]::WriteAllText($tmp, $block)
 
 # stubs the extracted code expects from the rest of the server
 function H-Log($m) { }
 $script:simWin = 1
+$script:simNeili = ''
 $rng = New-Object System.Random $Seed
 . $tmp
 Remove-Item $tmp -Force
 
 function New-Unit([int]$side, [int]$slot, [double]$hp, [double]$ap, [double]$dp, [double]$dex, [double]$lianji) {
   return [pscustomobject]@{
-    side = $side; slot = $slot; lv = 220; j = 'null'
+    side = $side; slot = $slot; lv = 220; tid = ('HT' + $side + $slot); j = 'null'
     hp = $hp; ap = $ap; mp = 1000; dp = $dp; dex = $dex
     hr = 0; dr = 0; chr = 0; crr = 0; cm = 0; sar = 0; tuxi = 0
     skl = @(); lianji = $lianji; xixue = 0; hunhou = 0; podan = 0; poji = 0
@@ -72,4 +86,5 @@ $open = ([regex]::Matches($roundsJ, '\[')).Count
 $close = ([regex]::Matches($roundsJ, '\]')).Count
 Write-Output ("brackets: open=$open close=$close balanced=" + ($open -eq $close))
 Write-Output ("win=" + $script:simWin)
+Write-Output ("neili tail: " + (H-NeiliTail))
 Write-Output ('rounds head: ' + $roundsJ.Substring(0, [Math]::Min(600, $roundsJ.Length)))
