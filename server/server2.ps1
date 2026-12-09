@@ -218,6 +218,17 @@ $script:handler = {
             }
             if ($jfix) { $chg0 = $true }
           }
+          # a koujue copy may only occupy one deploy slot: drop later duplicates on load
+          if ((H-Has $o 'kjs') -and $o.kjs) {
+            $kseen = @{}; $kdup = $false
+            $ka = @($o.kjs)
+            for ($ki2 = 0; $ki2 -lt $ka.Count; $ki2++) {
+              if (-not $ka[$ki2]) { continue }
+              $kk2 = [string]$ka[$ki2]
+              if ($kseen.ContainsKey($kk2)) { $ka[$ki2] = $null; $kdup = $true } else { $kseen[$kk2] = 1 }
+            }
+            if ($kdup) { H-Prop $o 'kjs' ($ka + (@($null) * (7 - $ka.Count))) ; $chg0 = $true }
+          }
           # pin the biguan materials to their fixed count
           if ($script:pinItems) {
             foreach ($pk in $script:pinItems.Keys) {
@@ -6189,6 +6200,8 @@ $script:handler = {
         $arr = @($null, $null, $null, $null, $null, $null, $null)
         if (H-Has $st 'kjs') { $v = @($st.kjs); for ($i = 0; $i -lt 7 -and $i -lt $v.Count; $i++) { $arr[$i] = $v[$i] } }
         if ($slot -lt 0 -or $slot -gt 6) { $slot = 0 }
+        # a copy can only sit in one slot: clear it from wherever it was before
+        for ($ci = 0; $ci -lt 7; $ci++) { if ($arr[$ci] -and ([string]$arr[$ci] -eq [string]$kid)) { $arr[$ci] = $null } }
         $arr[$slot] = $kid
         H-Prop $st 'kjs' $arr
         H-Save $st
