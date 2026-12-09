@@ -157,7 +157,9 @@ $script:handler = {
   # still selectable and shown everywhere (so the bu-zhen heroine card and the heroine pages work),
   # but H-XnFlat/H-XeFlat bonuses are not added to the line-up while this is $true.
   # Set $script:xnOff = $false to bring the whole-team attribute bonus back.
-  $script:xnOff = $true
+  # whole-team heroine attribute bonus (benefit + suit + friendship + stats). It is ON now: the
+  # heroine screen advertises these numbers, so the battles have to carry them.
+  $script:xnOff = $false
   # test-only switch (see H-SimBattle): WXQ_NOSKILL=1 forces normal attacks so the combo and counter
   # rolls can be exercised against the maxed test line-up
   $script:noSkill = $false
@@ -171,6 +173,35 @@ $script:handler = {
     # multi-account: every game zone ("zone" 2..N) gets its own save file; zone 1 keeps state.json
     if ($script:cz -gt 1) { return (Join-Path (Split-Path $stateFile -Parent) ('state.z' + $script:cz + '.json')) }
     return $stateFile
+  }
+  # ---- accounts ---------------------------------------------------------------------------
+  # accounts.json holds one record per account: {pass, zones:[...]}. A zone is one character and
+  # belongs to exactly one account; the save file itself stays keyed by zone (state.zN.json).
+  function H-AcctPath { return (Join-Path (Split-Path $stateFile -Parent) 'accounts.json') }
+  function H-AcctLoad {
+    $p = H-AcctPath
+    if (Test-Path $p) { try { $o = Get-Content $p -Raw | ConvertFrom-Json; if ($o) { return $o } } catch {} }
+    return (New-Object psobject)
+  }
+  function H-AcctSave($ac) { (ConvertTo-Json -InputObject $ac -Depth 5 -Compress) | Set-Content -Path (H-AcctPath) -Encoding ascii }
+  # free up a zone for this account: its own if it has one, else the requested one when nobody owns
+  # it, else the smallest unowned zone (1 is kept for the primary character)
+  function H-AcctZone($ac, $id, $wish) {
+    $mine = @(); if (H-Has $ac.$id 'zones') { $mine = @($ac.$id.zones | ForEach-Object { [int]$_ }) }
+    if ($mine.Count -gt 0) { return [int]$mine[0] }
+    $taken = @()
+    foreach ($pp in @($ac.PSObject.Properties)) { if ($pp.Name -ne $id -and (H-Has $pp.Value 'zones')) { foreach ($z in @($pp.Value.zones)) { $taken += [int]$z } } }
+    $z = [int]$wish
+    if ($z -lt 1) { $z = 1 }
+    if ($taken -contains $z -and $z -eq 1) { $z = 0 }
+    if ($z -eq 0 -or $taken -contains $z) {
+      $z = 1
+      while ($taken -contains $z) { $z++ }
+    }
+    $rec = $ac.$id
+    $rec | Add-Member -NotePropertyName zones -NotePropertyValue @($z) -Force
+    H-AcctSave $ac
+    return $z
   }
 
   function H-Load {
@@ -540,8 +571,31 @@ $script:handler = {
     if (-not $bgRows.ContainsKey($k)) { $bgRows[$k] = H-CfgRow 'biguan' $k }
     return $bgRows[$k]
   }
+  # potential points: every stage-2 row cleared pays its cfg "potential" (30 over the 20 rows), every
+  # stage-3 level spends "addPotential" of them and raises the peak level by one. potentialLevel is the
+  # number of stage-3 levels done (only possible after reincarnation); potentialValue is what is left.
+  function H-BiguanPotential($bg) {
+    if (-not $bg) { return @{ level = 0; value = 0 } }
+    $stg = 1; if (H-Has $bg 'stage') { $stg = [int]$bg.stage }
+    $lv = 0; if (H-Has $bg 'level') { $lv = [int]$bg.level }
+    if ($stg -lt 2) { return @{ level = 0; value = 0 } }
+    $earn = 0
+    $rows = @(H-BiguanRows 2)
+    $done = 30
+    if ($stg -eq 2) { $done = [Math]::Min(20, $lv) }
+    for ($k = 0; $k -lt $done -and $k -lt $rows.Count; $k++) { $earn += [int]$rows[$k].potential }
+    $pl = 0; $spent = 0
+    if ($stg -ge 3) {
+      $pl = $lv
+      $r3 = H-BiguanRows 3
+      $per = 1; if ($r3 -and $r3.addPotential) { $per = [Math]::Max(1, [int]$r3.addPotential) }
+      $spent = $pl * $per
+    }
+    return @{ level = $pl; value = [Math]::Max(0, $earn - $spent) }
+  }
   function H-BiguanFix($st) {
-    # user rule: each chong holds at most 20 jie (level 0..19); 2-20 is the top, stage 3 is gone
+    # levels are 0-based. stage 1 and 2 hold 21 cfg rows (20 normal + the rounding row); stage 3 is the
+    # endless chong opened by reincarnation. Only impossible values are clamped.
     if (-not (H-Has $st 'bg') -or -not $st.bg) { return $false }
     $chg = $false
     foreach ($pp in @($st.bg.PSObject.Properties)) {
@@ -549,50 +603,82 @@ $script:handler = {
       if (-not $bg) { continue }
       $stg = 1; if (H-Has $bg 'stage') { $stg = [int]$bg.stage }
       $lv = 0; if (H-Has $bg 'level') { $lv = [int]$bg.level }
-      if ($stg -gt 2) { $bg.stage = 2; $bg.level = 19; $bg.exp = 0; $chg = $true }
-      elseif ($lv -gt 19) { $bg.level = 19; $bg.exp = 0; $chg = $true }
+      if ($stg -gt 3) { $bg.stage = 3; $chg = $true }
+      elseif ($stg -lt 3 -and $lv -gt 20) { $bg.level = 20; $bg.exp = 0; $chg = $true }
+      elseif ($stg -ge 3 -and $lv -lt 0) { $bg.level = 0; $chg = $true }
     }
     return $chg
   }
   function H-BiguanUp($st, $bg, $hid, $add) {
-    # advance the seclusion track. 1-20 completion pays its row item plus the cfg row-21 transition
-    # item and becomes 2-1; 2-20 is the maximum (bg.max = 1; row 20 attributes then count).
+    # advance the seclusion track. Stage 1: 20 rows, then the rounding row -> stage 2. Stage 2: 20 rows,
+    # then the rounding row (level 20); clearing it pays its item and turns the hero over into stage 3
+    # (reincarnation: the marriage set switches to cfg newMarriageIds, see H-HeroGrow). Stage 3 is endless:
+    # each level spends potential points, pays +1 peak level and rolls one random peak attribute.
     $usedT = @(); $note = ""
     $stage = [int]$bg.stage; $lvl = [int]$bg.level
-    if ($stage -gt 2) { $stage = 2; $lvl = 19; $bg.stage = 2; $bg.level = 19; $bg.exp = 0 }
+    if ($stage -gt 3) { $stage = 3 }
     $rows = @(H-BiguanRows $stage)
-    $row = $null; if ($lvl -lt $rows.Count) { $row = $rows[$lvl] }
+    $row = $null
+    if ($stage -eq 3) { $row = H-BiguanRows 3 } elseif ($lvl -lt $rows.Count) { $row = $rows[$lvl] }
+    if (-not $row) { $row = $rows[$rows.Count - 1] }
     $ex = [int]$bg.exp + [int]$add
-    $top = ($stage -eq 2 -and $lvl -ge 19)
-    $mx = 0; if (H-Has $bg 'max') { $mx = [int]$bg.max }
-    if ($top -and $mx -ge 1) {
-      if ($row -and $ex -gt [int]$row.maxExp) { $ex = [int]$row.maxExp }
-      $note = "max 2-20"
-    } elseif ($row -and $ex -ge [int]$row.maxExp) {
+    $maxEx = [int]$row.maxExp
+    if ($ex -ge $maxEx) {
       $need = @()
       if ($row.needItem -and $row.needItem.tid) { $need += $row.needItem }
-      if ($stage -eq 1 -and $lvl -ge 19 -and $rows.Count -gt 20) {
-        $tr = $rows[20]
-        if ($tr -and $tr.needItem -and $tr.needItem.tid) { $need += $tr.needItem }
-      }
       $ok = $true
       foreach ($ni in $need) {
         $nt = [string]$ni.tid; $nn = [int]$ni.num
         if ((H-BagGet $st.items $nt) -lt $nn) { $ok = $false }
-        else { H-BagSet $st.items $nt ((H-BagGet $st.items $nt) - $nn); $usedT += $nt }
       }
-      if (-not $ok) { $ex = [int]$row.maxExp; $note = "needItem missing" }
-      elseif ($top) {
-        $bg | Add-Member -NotePropertyName max -NotePropertyValue 1 -Force
-        $ex = [int]$row.maxExp; $note = "max 2-20"
+      if ($ok -and $stage -eq 3) {
+        $pp = H-BiguanPotential $bg
+        $per = 1; if ($row.addPotential) { $per = [Math]::Max(1, [int]$row.addPotential) }
+        if ([int]$pp.value -lt $per) { $ok = $false; $note = "no potential" }
+      }
+      if (-not $ok) {
+        $ex = $maxEx
+        if (-not $note) { $note = "needItem missing" }
       } else {
-        $ex -= [int]$row.maxExp
-        if ($stage -eq 1 -and $lvl -ge 19) { $bg.stage = 2; $bg.level = 0; $note = "promote to stage 2" }
-        else { $bg.level = $lvl + 1 }
-        $nrow = $null
-        $nr2 = @(H-BiguanRows ([int]$bg.stage))
-        if ([int]$bg.level -lt $nr2.Count) { $nrow = $nr2[[int]$bg.level] }
-        if ($nrow -and $ex -ge [int]$nrow.maxExp) { $ex = [int]$nrow.maxExp - 1 }
+        foreach ($ni in $need) {
+          $nt = [string]$ni.tid; $nn = [int]$ni.num
+          H-BagSet $st.items $nt ((H-BagGet $st.items $nt) - $nn); $usedT += $nt
+        }
+        $ex -= $maxEx
+        if ($stage -eq 1) {
+          if ($lvl -ge 19) { $bg.stage = 2; $bg.level = 0; $note = "promote to stage 2" }
+          else { $bg.level = $lvl + 1 }
+        } elseif ($stage -eq 2) {
+          if ($lvl -ge 20) {
+            # the rounding row is done: reincarnation
+            $bg.stage = 3; $bg.level = 0; $note = "reincarnate"
+          } else { $bg.level = $lvl + 1 }
+        } else {
+          # endless stage 3: one random peak attribute + one peak level per exp bar
+          $ht = 'att'
+          $hc = $null; if ($heroCfg) { $hc = $heroCfg[[string]$hid] }
+          if ($hc -and $hc.heroType) { $ht = [string]$hc.heroType }
+          $pool = @($row.$ht)
+          if ($pool.Count -eq 0) { $pool = @($row.att) }
+          $pick = $null; $tot = 0
+          foreach ($q in $pool) { if ($q) { $tot += [Math]::Max(1, [int]$q.weight) } }
+          if ($tot -gt 0) {
+            $k = (Get-Random -Minimum 0 -Maximum $tot)
+            foreach ($q in $pool) { $k -= [Math]::Max(1, [int]$q.weight); if ($k -lt 0) { $pick = $q; break } }
+          }
+          if (-not $pick -and $pool.Count -gt 0) { $pick = $pool[0] }
+          if ($pick) {
+            $lst = @(); if ((H-Has $bg 'add') -and $bg.add) { $lst = @($bg.add) }
+            $lst += [pscustomobject]@{ name = [string]$pick.name; value = [double]$pick.value; sid = [string]$pick.sid }
+            $bg | Add-Member -NotePropertyName add -NotePropertyValue @($lst) -Force
+            $bg | Add-Member -NotePropertyName last -NotePropertyValue ([pscustomobject]@{ name = [string]$pick.name; value = [double]$pick.value; sid = [string]$pick.sid }) -Force
+          }
+          $bg.level = $lvl + 1; $note = "stage3 level"
+        }
+        $nr2 = $null
+        if ([int]$bg.stage -eq 3) { $nr2 = H-BiguanRows 3 }
+        elseif ([int]$bg.level -lt @(H-BiguanRows ([int]$bg.stage)).Count) { $nr2 = @(H-BiguanRows ([int]$bg.stage))[[int]$bg.level] }
+        if ($nr2 -and [int]$nr2.maxExp -gt 0 -and $ex -ge [int]$nr2.maxExp) { $ex = [int]$nr2.maxExp - 1 }
       }
     }
     $bg.exp = $ex
@@ -647,7 +733,7 @@ $script:handler = {
   # everything the growth systems give one hero: flat adds, ratio adds (x the hero's own stat), value,
   # and the JSON blocks the client reads (jingluos / biguan / rendu / awake / fmids)
   function H-HeroGrow($st, $tid) {
-    $flat = @{}; $ratio = @{}; $val = 0
+    $flat = @{}; $ratio = @{}; $val = 0; $gr = @{}
     $main5 = @('hp', 'ap', 'mp', 'dex', 'dp')
     $c = $null; if ($heroCfg) { $c = $heroCfg[[string]$tid] }
     $jp = @()
@@ -667,13 +753,25 @@ $script:handler = {
       $ht = 'att'; if ($c -and $c.heroType) { $ht = [string]$c.heroType }
       for ($s = 1; $s -le 2; $s++) {
         $rows = @(H-BiguanRows $s)
-        $stg0 = [int]$bg.stage; $lvl0 = [int]$bg.level; if ($stg0 -gt 2) { $stg0 = 2; $lvl0 = 19 }; $done = 0; if ($stg0 -gt $s) { $done = $rows.Count } elseif ($stg0 -eq $s) { $done = [int]$lvl0; if ($s -eq 2 -and (H-Has $bg 'max') -and [int]$bg.max -gt 0) { $done = [int]$lvl0 + 1 }; if ($done -gt $rows.Count) { $done = $rows.Count } }
+        $stg0 = [int]$bg.stage; $lvl0 = [int]$bg.level; $done = 0
+        if ($stg0 -gt $s) { $done = $rows.Count }
+        elseif ($stg0 -eq $s) { $done = [int]$lvl0 }
+        if ($s -eq 2 -and $stg0 -ge 3) { $done = $rows.Count }
+        if ($done -gt $rows.Count) { $done = $rows.Count }
         for ($k = 0; $k -lt $done -and $k -lt $rows.Count; $k++) {
-          foreach ($pr in @($rows[$k].$ht)) { if ($pr -and @($pr).Count -ge 2) { H-AddAttr $flat $ratio $pr[0] $pr[1] ($s -eq 2) } }
+          foreach ($pr in @($rows[$k].$ht)) {
+            if ($pr -and @($pr).Count -ge 2) {
+              # stage 1 pays flat points ("attribute up"); stage 2 pays GROWTH ("growth +0.15"): the
+              # per-level increment, so it is multiplied by the hero's (level + tp + peak - 1) later
+              if ($s -eq 2) { $gr[[string]$pr[0]] = [double]$gr[[string]$pr[0]] + [double]$pr[1] }
+              else { H-AddAttr $flat $ratio $pr[0] $pr[1] $false }
+            }
+          }
         }
       }
       if ($bg.PSObject.Properties.Name -contains 'add') { foreach ($sa in @($bg.add)) { if ($sa -and $sa.name) { H-AddAttr $flat $ratio $sa.name $sa.value $false } } }
-      $l3 = '[]'; if (($bg.PSObject.Properties.Name -contains 'last') -and $bg.last) { $l3 = '[{"name":"' + $bg.last.name + '","value":' + [double]$bg.last.value + ',"sid":"' + $bg.last.sid + '"}]' }
+      # last3rdAdd: [1] = the random peak attribute just gained, [2] = the peak levels just gained
+      $l3 = '[]'; if (($bg.PSObject.Properties.Name -contains 'last') -and $bg.last) { $l3 = '[{"name":"' + $bg.last.name + '","value":' + [double]$bg.last.value + ',"sid":"' + $bg.last.sid + '"},1]' }
       $bgJ = '{"stage":' + [int]$bg.stage + ',"level":' + [int]$bg.level + ',"exp":' + [int]$bg.exp + ',"last3rdAdd":' + $l3 + '}'
     }
     $script:srcLbl = 'rendu'
@@ -777,7 +875,7 @@ $script:handler = {
       if ($stp -gt 0) { $tb = H-SkillTpBen $s.tid $stp; if ($tb.type -and $tb.sum) { H-AddAttr $flat $ratio $tb.type $tb.sum $false } }
       if ((H-Has $s 'fa') -and $s.fa.type) { H-AddAttr $flat $ratio $s.fa.type $s.fa.num $false }
     }
-    return @{ flat = $flat; ratio = $ratio; val = $val; jlJ = ('[' + ($jp -join ',') + ']'); bgJ = $bgJ; rdJ = $rdJ; awJ = $awJ; fmJ = $fmJ; oidJ = ('[' + ($oids -join ',') + ']') }
+    return @{ flat = $flat; ratio = $ratio; val = $val; gr = $gr; jlJ = ('[' + ($jp -join ',') + ']'); bgJ = $bgJ; rdJ = $rdJ; awJ = $awJ; fmJ = $fmJ; oidJ = ('[' + ($oids -join ',') + ']') }
   }
   # hero object; stats come from the decoded cfg (decomp\cfg\heroes.txt): base + growth * (level - 1).
   # Without the cfg dump, fall back to generic per-grade numbers.
@@ -787,7 +885,10 @@ $script:handler = {
     # grows a stat by (level + tpLevel - 1), not (level - 1)
     $tp0 = 0
     if ($script:cur) { try { $tpo = H-BagObj $script:cur 'htp' $tid; if ($tpo) { $tp0 = [int]$tpo } } catch {} }
-    $n = [int]$level + [int]$tp0 - 1
+    # peak level (from stage-3 seclusion) counts as extra hero levels: "each peak level adds one level"
+    $pl0 = 0; $pv0 = 0
+    if ($script:cur) { try { $bgp = H-BagObj $script:cur 'bg' $tid; if ($bgp) { $ppq = H-BiguanPotential $bgp; $pl0 = [int]$ppq.level; $pv0 = [int]$ppq.value } } catch {} }
+    $n = [int]$level + [int]$tp0 + [int]$pl0 - 1
     $c = $null
     if ($heroCfg) { $c = $heroCfg[[string]$tid] }
     if ($c) {
@@ -815,6 +916,10 @@ $script:handler = {
     $xsr = $null
     if ($script:xst -and ($script:xst.PSObject.Properties.Name -contains [string]$tid)) { $xsr = $script:xst.([string]$tid) }
     $own = @{ hp = $hp; ap = $ap; mp = $mp; dex = $dex; dp = $dp }
+    # stage-2 seclusion pays growth points: they grow the base before the percentage bucket applies
+    if ($grow -and $grow.gr) {
+      foreach ($a in @('hp', 'ap', 'mp', 'dex', 'dp')) { if ($null -ne $grow.gr[$a]) { $own[$a] = [double]$own[$a] + [double]$grow.gr[$a] * [int]$n } }
+    }
     $tot = @{}
     foreach ($a in @('hp', 'ap', 'mp', 'dex', 'dp')) {
       $r = [double]$bonus['r_' + $a]; $f = [double]$bonus[$a]
@@ -867,7 +972,7 @@ $script:handler = {
       if ($a -eq 'hard' -or $a -eq 'random') { $sp += '"' + $a + '":' + [Math]::Round($f, 4) }
       else { $sp += '"' + $a + '":' + [int][Math]::Round($f) }
     }
-    $spJ = ($sp -join ',') + ',"potentialLevel":0,"potentialValue":0'
+    $spJ = ($sp -join ',') + ',"potentialLevel":' + [int]$pl0 + ',"potentialValue":' + [int]$pv0
     # innate skill from cfg (skillId); the detail view needs tid/level/tpLevel on it
     $skillJ = '{}'
     # the four "wuxue zongshi" heroes: final art does not match the placeholder cfg, so their innate
@@ -1026,7 +1131,10 @@ $script:handler = {
     $rm = 0; $dm = 0
     if ($st.PSObject.Properties.Name -contains 'renMoney') { $rm = [int64]$st.renMoney }
     if ($st.PSObject.Properties.Name -contains 'duMoney') { $dm = [int64]$st.duMoney }
-    return '{"id":"10001","name":"' + (H-PlayerName $st $script:cz) + '","level":' + $st.level + ',"exp":' + $st.exp + ',"coins":1000000000,"gold":10000000,"credits":10000000,"vipLevel":' + $vip + ',"quanyizhi":0,"quanyizhi_total":0,"quanyizhi_can_use":0,"quanyizhi_consume":0,"lastChangeTime":0,"ren_money":' + $rm + ',"du_money":' + $dm + ',"zone":' + $script:cz + ',"tili":100,"yuanqi":100,"qiyuLvups":[],"qiyuLvupsMax":0,"collectedQiyuLvups":[],"chickenEatStatus":{"1":"AlreadyEaten","2":"AlreadyEaten"},"lastEatChickenTime":0}'
+    $as = ''; if (H-Has $st 'assetId') { $as = [string]$st.assetId }
+    $asJ = 'null'; if ($as) { $asJ = '"' + $as + '"' }
+    $cid = '10001'; if ($script:acct) { $cid = [string]$script:acct }
+    return '{"id":"' + $cid + '","name":"' + (H-PlayerName $st $script:cz) + '","level":' + $st.level + ',"exp":' + $st.exp + ',"coins":1000000000,"gold":10000000,"credits":10000000,"vipLevel":' + $vip + ',"quanyizhi":0,"quanyizhi_total":0,"quanyizhi_can_use":0,"quanyizhi_consume":0,"lastChangeTime":0,"ren_money":' + $rm + ',"du_money":' + $dm + ',"zone":' + $script:cz + ',"asset_id":' + $asJ + ',"asset_hero_awaked":false,"tili":100,"yuanqi":100,"qiyuLvups":[],"qiyuLvupsMax":0,"collectedQiyuLvups":[],"chickenEatStatus":{"1":"AlreadyEaten","2":"AlreadyEaten"},"lastEatChickenTime":0}'
   }
   function H-Hero($st) {
     return (H-HeroJ $st.hero 1 $st.heroLevel $st.heroExp (H-Eids $st $st.hero) (H-EquipBonus $st $st.hero) $true)
@@ -1395,6 +1503,32 @@ $script:handler = {
       $v = [double]$b.base + ([double]$b.growth * ($lv - 1))
       $out[[string]$b.att] = [double]$out[[string]$b.att] + $v
     }
+    # the heroine's own two stat tracks (bonusType -> bonus, bonusType2 -> bonus2 at the unlocked
+    # tier) and the friendship track: the client's getHeroineAllBonus adds all three
+    $tp = 1; if (H-Has $own 'tpLevel') { $tp = [int]$own.tpLevel }
+    foreach ($pair in @(@('bonusType', 'bonusTp', 'bonus'), @('bonusType2', 'bonusTp2', 'bonus2'))) {
+      $ty = ''; if (H-Has $c $pair[0]) { $ty = [string]$c.($pair[0]) }
+      if (-not $ty) { continue }
+      $val = 0.0
+      if (H-Has $c $pair[1]) {
+        $arr = @($c.($pair[1]))
+        $ix = [Math]::Min([Math]::Max(0, $tp - 1), [Math]::Max(0, $arr.Count - 1))
+        if ($arr.Count -gt 0) {
+          $el = $arr[$ix]
+          if ($el -is [pscustomobject]) { if (H-Has $el 'bonus') { $val = [double]$el.bonus } } else { $val = [double]$el }
+        }
+      }
+      if ($val -eq 0 -and (H-Has $c $pair[2])) { $val = [double]$c.($pair[2]) }
+      if ($val -ne 0) { $out[$ty] = [double]$out[$ty] + $val }
+    }
+    $fl = 0; if (H-Has $own 'friendLevel') { $fl = [int]$own.friendLevel }
+    if ($fl -gt 0) {
+      $fj = H-XnFriendBenefitJ $tid $fl
+      try {
+        $fo = $fj | ConvertFrom-Json
+        foreach ($pr in $fo.PSObject.Properties) { $out[[string]$pr.Name] = [double]$out[[string]$pr.Name] + [double]$pr.Value }
+      } catch {}
+    }
     return $out
   }
   # ---- heroine equip (xia nv pei shi, the NE* items) ------------------------------------
@@ -1677,7 +1811,18 @@ $script:handler = {
     $luc = $null; if ($o) { $luc = H-XnLuc $st $tid }
     $lct = 0; $lcc = 0; $lcg = 0
     if ($luc) { $lct = [int]$luc.talk; $lcc = [int]$luc.care; $lcg = [int]$luc.gift }
-    return '{"tid":"' + $tid + '","level":' + $lv + ',"tpLevel":' + $tp + ',"exp":' + $ex + ',"charm":' + $ch + ',"friendLevel":' + $fl + ',"friendExp":' + $fe + ',"value":' + [int][Math]::Round($val) + ',"benefit":' + $bj + ',"friendship_benefit":' + (H-XnFriendBenefitJ $tid $fl) + ',"suit_benefit":' + (H-XnSuitBenefitJ $st $tid) + ',"bonusType":"' + $bt + '","bonusType2":"' + $bt2 + '","bonus":' + $bn + ',"bonus2":' + $bn2 + ',"bonusTp":[' + ($btpP -join ',') + '],"bonusTp2":[' + ($btp2P -join ',') + '],"levelUpCounter":{"talk":' + $lct + ',"care":' + $lcc + ',"gift":' + $lcg + '},"equips":' + (H-XeSlotsJ $st $tid) + ',"equipShards":{},"shards":{},"friendship_items_limit":{},"states":[]}'
+    # friendship points (the client prints these and derives the level itself), the daily counter
+    # and whether the three worn pieces form a suit (it only plays the suit effect when true)
+    $fsp = 0; if ($o -and (H-Has $o 'fship')) { $fsp = [int]$o.fship }
+    $fsd = 0; if ($o -and (H-Has $o 'fsd')) { $fsd = [int]$o.fsd }
+    $fstg = ''
+    try {
+      $stgs = H-CfgRow 'heroinesGift' 'stages'
+      if ($stgs) { foreach ($pr in $stgs.PSObject.Properties) { $s = $pr.Value; if ($s -and (H-Has $s 'min') -and $fl -ge [int]$s.min -and $fl -le [int]$s.max) { $fstg = [string]$pr.Name } } }
+    } catch {}
+    $sact = $false
+    if (H-Has $st 'xneq') { $wn = 0; foreach ($e in @($st.xneq)) { if ($e -and (H-Has $e 'hid') -and [string]$e.hid -eq [string]$tid) { $wn++ } }; if ($wn -ge 3) { $sact = $true } }
+    return '{"tid":"' + $tid + '","level":' + $lv + ',"tpLevel":' + $tp + ',"exp":' + $ex + ',"charm":' + $ch + ',"friendLevel":' + $fl + ',"friendExp":' + $fe + ',"friendship":' + $fsp + ',"friendship_level":' + $fl + ',"friendship_stage":"' + $fstg + '","daily_friendship":' + $fsd + ',"suit_active":' + $(if ($sact) { 'true' } else { 'false' }) + ',"value":' + [int][Math]::Round($val) + ',"benefit":' + $bj + ',"friendship_benefit":' + (H-XnFriendBenefitJ $tid $fl) + ',"suit_benefit":' + (H-XnSuitBenefitJ $st $tid) + ',"bonusType":"' + $bt + '","bonusType2":"' + $bt2 + '","bonus":' + $bn + ',"bonus2":' + $bn2 + ',"bonusTp":[' + ($btpP -join ',') + '],"bonusTp2":[' + ($btp2P -join ',') + '],"levelUpCounter":{"talk":' + $lct + ',"care":' + $lcc + ',"gift":' + $lcg + '},"equips":' + (H-XeSlotsJ $st $tid) + ',"equipShards":{},"shards":{},"friendship_items_limit":{},"states":[]}'
   }
   # ---- heroine equip suits ---------------------------------------------------------------
   # cfg.heroineEquipSuits: 11 rows {part_ids:[3 equip tids], bonus:[{type, value}]}. Wearing all
@@ -1727,25 +1872,32 @@ $script:handler = {
   # ---- heroine friendship ("jiao you") ----------------------------------------------------
   # cfg.heroinesGift.heroines[tid].bonus holds FD001..FD010 attribute maps, one row per friendship
   # level; the client shows the sum of the levels reached as `friendship_benefit`.
+  # friendship_benefit, exactly like the client's getPreviewList: the stage row (FD001..FD003) of
+  # the heroine's cfg "bonus" times ratios[level].bonus, rounded to 2 decimals
   function H-XnFriendBenefitJ($tid, $lvl) {
-    if (-not $lvl -or [int]$lvl -le 0) { return '{}' }
+    $lvl = [int]$lvl
+    if ($lvl -le 0) { return '{}' }
     $row = $null
     try { $row = (H-CfgRow 'heroinesGift' 'heroines').$tid } catch {}
     if (-not $row -or -not $row.bonus) { return '{}' }
+    $ratios = $null; try { $ratios = @(H-CfgRow 'heroinesGift' 'ratios') } catch {}
+    $stages = $null; try { $stages = H-CfgRow 'heroinesGift' 'stages' } catch {}
+    $stg = ''
+    if ($stages) { foreach ($pr in $stages.PSObject.Properties) { $s = $pr.Value; if ($s -and (H-Has $s 'min') -and (H-Has $s 'max') -and $lvl -ge [int]$s.min -and $lvl -le [int]$s.max) { $stg = [string]$pr.Name } } }
+    if (-not $stg) { return '{}' }
+    $base = $null; if (H-Has $row.bonus $stg) { $base = $row.bonus.$stg }
+    if (-not $base) { return '{}' }
+    $rat = $null
+    if ($ratios -and $lvl -ge 1 -and $lvl -le $ratios.Count) { $rat = $ratios[$lvl - 1] }
+    if (-not $rat -or -not $rat.bonus) { return '{}' }
     $wl = H-XnSuitWhitelist
-    $acc = @{}
-    for ($i = 1; $i -le [int]$lvl; $i++) {
-      $k = 'FD' + ([string]$i).PadLeft(3, '0')
-      $b = $null; if (H-Has $row.bonus $k) { $b = $row.bonus.$k }
-      if (-not $b) { continue }
-      foreach ($pr in $b.PSObject.Properties) {
-        $ty = [string]$pr.Name
-        if (-not $wl.ContainsKey($ty)) { continue }
-        $acc[$ty] = [double]$acc[$ty] + [double]$pr.Value
-      }
-    }
     $p = @()
-    foreach ($k in @($acc.Keys)) { $p += ('"' + $k + '":' + ([double]$acc[$k])) }
+    foreach ($pr in $base.PSObject.Properties) {
+      $ty = [string]$pr.Name
+      if (-not $wl.ContainsKey($ty)) { continue }
+      $rf = 0.0; if (H-Has $rat.bonus $ty) { $rf = [double]$rat.bonus.$ty }
+      $p += ('"' + $ty + '":' + [Math]::Round([double]$pr.Value * $rf, 2))
+    }
     return '{' + ($p -join ',') + '}'
   }
   # Heroine daily action counters. The client's level-up panel reads
@@ -1796,10 +1948,49 @@ $script:handler = {
   # side-1 units from the deployed slots. Each unit folds the formation row bonus of its own cell
   # into the bonus handed to H-HeroJ, which already stacks equips, jingluo, biguan, rendu, awake,
   # marriages, soul stones and skills.
+  # what the active menpai miji page set does: aoyi -> all our heroes' special attributes, kexing /
+  # jueyao -> the enemy's skill damage / release rate by range+difficulty, plus the book level's hp
+  # bonus. The multiplicanda copy the client's BookUtil.getPageBonus (x1 for aoyi, x0.2 otherwise,
+  # all of it scaled by the current heroine's juexue suit bonus).
+  function H-BookEffect($st) {
+    $r = @{ aoyi = @{}; hp = 0.0; juexue = 0.0; kexing = @{}; jueyao = @{} }
+    if (-not $st -or -not (H-Has $st 'ab1') -or -not $st.ab1) { return $r }
+    $tid = [string]$st.ab1
+    if (-not (H-Has $st 'books') -or -not $st.books -or -not (H-Has $st.books $tid)) { return $r }
+    $b = $st.books.$tid
+    if ((H-Has $st 'curXn') -and $st.curXn) {
+      $sj = H-XnSuitBenefitJ $st ([string]$st.curXn)
+      try { $so = $sj | ConvertFrom-Json; if ($so.PSObject.Properties.Name -contains 'juexue') { $r.juexue = [double]$so.juexue } } catch {}
+    }
+    foreach ($pt in @('aoyi', 'kexing', 'jueyao')) {
+      $pv = H-MijiPageVal $b $pt
+      if (-not $pv.benefitId) { continue }
+      $tab = $null; try { $tab = H-CfgRow 'menpaimiji' $pt } catch {}
+      if (-not $tab -or -not (H-Has $tab $pv.benefitId)) { continue }
+      $e = $tab.($pv.benefitId)
+      if (-not $e) { continue }
+      $b0 = 0.0; if (H-Has $e 'bonus') { $b0 = [double]$e.bonus }
+      $lb = 0.0; if (H-Has $e 'levelBonus') { $lb = [double]$e.levelBonus }
+      $raw = ($b0 + $lb * [int]$pv.level) * (1.0 + $r.juexue)
+      if ($pt -eq 'aoyi') {
+        $att = [string]$e.attribute
+        if ($att) { $r.aoyi[$att] = [double]$r.aoyi[$att] + [Math]::Round($raw, 0) }
+      } else {
+        $key = [string]$e.range + '|' + [string]$e.difficulty
+        $v = [Math]::Round($raw * 0.2, 1)
+        $r.$pt[$key] = [double]$r.$pt[$key] + $v
+      }
+    }
+    $lv = 1; if (H-Has $b 'level') { $lv = [int]$b.level }
+    $lr = H-MijiBookLevelRow $lv
+    if ($lr -and (H-Has $lr 'hpBonus')) { $r.hp = [double]$lr.hpBonus }
+    return $r
+  }
   function H-DeployUnits($st) {
     $out = @()
     # zhuwei helpers boost the whole line-up (same numbers the helper screen shows)
     $zb = H-ZwBenefit $st
+    $bk = H-BookEffect $st
     $slots = H-Slots $st
     for ($bi = 0; $bi -lt 7; $bi++) {
       $t = $null; if ($bi -lt $slots.Count) { $t = $slots[$bi] }
@@ -1833,8 +2024,14 @@ $script:handler = {
           if ($o.PSObject.Properties.Name -contains $zk) { $o.$zk = [double]$o.$zk + [double]$zb[$zk] }
         }
       }
+      # menpai miji: the aoyi page lifts every deployed hero's special stat, the book level scales hp
+      if ($bk.hp -gt 0) { $o.hp = [int][Math]::Round([double]$o.hp * (1.0 + $bk.hp)) }
+      if ($bk.aoyi.Count -gt 0) {
+        foreach ($ak in @($bk.aoyi.Keys)) {
+          if ($o.PSObject.Properties.Name -contains $ak) { $o.$ak = [double]$o.$ak + [double]$bk.aoyi[$ak] }
+        }
+      }
       $sk = ''; if ($o.skill -and $o.skill.tid) { $sk = [string]$o.skill.tid }
-      # xiulian_status is already folded into the stats by H-HeroJ; nothing to add here
       $out += [pscustomobject]@{
         side = 1; slot = ($bi + 1); lv = [int]$lv
         hp = [int]([int]$o.hp * $script:hpX); dex = [int]$o.dex; ap = [int]$o.ap; dp = [int]$o.dp
@@ -1847,6 +2044,7 @@ $script:handler = {
         poji = [double]$o.poji; xixue = [double]$o.xixue; hunhou = [double]$o.hunhou; huti = [double]$o.huti
         tid = $tid; sk = $sk; j = ('"' + $tid + '"')
         skl = (H-UnitSkills $o $tid $true); sar = [double]$o.skill_add_rate
+        kx = $bk.kexing; jy = $bk.jueyao
       }
     }
     return , $out
@@ -1957,6 +2155,11 @@ $script:handler = {
   function H-SimBattle($bt) {
     $hpNow = @{}
     $hchg = @{}   # huti charges left per unit ("side:slot")
+    # the player's menpai miji pages: kexing cuts the enemy's skill (and normal) damage, jueyao its
+    # release rate. Attached to our units by H-DeployUnits.
+    $script:kxM = @{}; $script:jyM = @{}
+    $u1 = @($bt | Where-Object { $_.side -eq 1 -and ($_.PSObject.Properties.Name -contains 'kx') }) | Select-Object -First 1
+    if ($u1) { if ($u1.kx) { $script:kxM = $u1.kx }; if ($u1.jy) { $script:jyM = $u1.jy } }
     foreach ($u in $bt) { $hpNow["$($u.side):$($u.slot)"] = $u.hp }
     $roundsJ = @()
     for ($r = 1; $r -le 12; $r++) {
@@ -1986,6 +2189,13 @@ $script:handler = {
           foreach ($sk in $skl) { $dr -= [int][Math]::Max(1, [double]$sk.w); if ($dr -lt 0) { $skUse = $sk; break } }
           if (-not $skUse) { $skUse = $skl[0] }
           $rel = [double]$skUse.w + [double]$a.sar
+          # our menpai miji jueyao page lowers the enemy's release rate for its range/difficulty tier
+          if ([int]$a.side -eq 2 -and $script:jyM -and $script:jyM.Count -gt 0) {
+            $dw = [double]$skUse.w
+            $dfc = '15'; if ($dw -ge 50) { $dfc = '50' } elseif ($dw -ge 30) { $dfc = '30' }
+            $jk = [string]$skUse.range + '|' + $dfc
+            if ($script:jyM.ContainsKey($jk)) { $rel = $rel * (1.0 - ([double]$script:jyM[$jk] / 100.0)) }
+          }
           if ($r -eq 1 -and [double]$a.tuxi -gt 0) { $rel = $rel + ([double]$a.tuxi / 100.0) }
           if ($rel -gt 100.0) { $rel = 100.0 }
           if ($rel -lt 5.0) { $rel = 5.0 }
@@ -2057,6 +2267,17 @@ $script:handler = {
             $crit = '1'; $mult = 1.0 + ((H-StatPct $a.cm $a.lv) / 1.8 / 100.0)
           }
           $huajie = $false
+          # our menpai miji kexing page: the enemy's damage of this range/difficulty tier drops
+          $kxPct = 0.0
+          if ([int]$a.side -eq 2 -and $script:kxM -and $script:kxM.Count -gt 0) {
+            $kk = 'normal|'
+            if ($kind -ne 'normal' -and $skUse) {
+              $dw2 = [double]$skUse.w
+              $dfc2 = '15'; if ($dw2 -ge 50) { $dfc2 = '50' } elseif ($dw2 -ge 30) { $dfc2 = '30' }
+              $kk = [string]$skUse.range + '|' + $dfc2
+            }
+            if ($script:kxM.ContainsKey($kk)) { $kxPct = [double]$script:kxM[$kk] }
+          }
           if ($kind -eq 'normal') {
             # normal attack: attack power minus the target defence
             $dmg = $a.ap * (0.9 + 0.2 * $rng.NextDouble()) - $t2.dp * 0.5
@@ -2118,6 +2339,7 @@ $script:handler = {
           # podan: flat bonus on the final damage
           $pd = [double]$a.podan
           if ($pd -gt 0) { $dmg = $dmg + $pd }
+          if ($kxPct -gt 0) { $dmg = $dmg * (1.0 - [Math]::Min(0.9, $kxPct / 100.0)) }
           $dmg = [Math]::Max(1, [int]$dmg)
           $after = $t2hp - $dmg
           $hpNow[$tKey] = $after
@@ -2333,17 +2555,18 @@ $script:handler = {
       $script:npcFt = $ft
       if ($dirty) { H-ArenaSave }
     }
-    # arena line-ups are plain units at the viewer's chief level
-    $my = 0; if (H-Has $st 'shengwang') { $my = [int64]$st.shengwang }
+    # arena scores are seeded ONCE and written down: the board must read the same for every viewer, so the
+    # base is a fixed ladder, never the viewer's own reputation
+    $sd = $false
     foreach ($r in $script:npc) {
       if ([int]$r.level -ne [int]$st.level) { H-Prop $r 'level' ([int]$st.level) }
-      # no arena score yet (or a leftover from the old pinned 10-billion reputation): seed one
-      if (-not (H-Has $r 'sc') -or [int64]$r.sc -le 0 -or [int64]$r.sc -gt 1000000) {
-        $sc0 = $my + [int64](12 - [int]$r.rank) * 200
+      if (-not (H-Has $r 'sc') -or [int64]$r.sc -le 0) {
+        $sc0 = [int64](21 - [int]$r.rank) * 500000
         if ($sc0 -lt 1) { $sc0 = 1 }
-        H-Prop $r 'sc' $sc0
+        H-Prop $r 'sc' $sc0; $sd = $true
       }
     }
+    if ($sd) { H-ArenaSave }
     return , @($script:npc)
   }
   # NPC rivals only (rob / grudge / summit lists keep using these)
@@ -2365,7 +2588,6 @@ $script:handler = {
   # another character as an arena row (same shape as an NPC row, plus isP / zone / slotJ)
   function H-PlayerRow($zs, $zn) {
     $sw = [int64]1000; if (H-Has $zs 'shengwang') { $sw = [int64]$zs.shengwang }
-    if ($sw -gt 1000000) { $sw = [int64]1000 }
     $wn = 0; $ls = 0
     foreach ($k in @('awn', 'adw')) { if (H-Has $zs $k) { $wn += [int]$zs.$k } }
     foreach ($k in @('als', 'adl')) { if (H-Has $zs $k) { $ls += [int]$zs.$k } }
@@ -2416,17 +2638,31 @@ $script:handler = {
     foreach ($r in (H-ArenaPlayers $st)) { if ($r) { $out += $r } }
     return , $out
   }
-  # the two lists of the arena platform: 10 ranked rows + 9 challengers (other characters first)
-  function H-ArenaLists($bd) {
-    $top = @(); $pl = @(); $nn = @()
+  # our own row as a leaderboard entry: needed when we place inside the top 10
+  function H-SelfRowJ($st, $pos) {
+    $sw = 0; if (H-Has $st 'shengwang') { $sw = [int64]$st.shengwang }
+    $win = 0; $lose = 0
+    foreach ($k in @('awn', 'adw')) { if (H-Has $st $k) { $win += [int]$st.$k } }
+    foreach ($k in @('als', 'adl')) { if (H-Has $st $k) { $lose += [int]$st.$k } }
+    $sj = (H-SlotsJ (H-Slots $st))
+    $nm = (H-PlayerName $st $script:cz)
+    return '{"id":"ME","name":"' + $nm + '","mainHero":"' + [string]$st.hero + '","main_hero_awaked":false,"vipLevel":26,"arenaLevel":1,"arenaExp":0,"rank":' + [int]$pos + ',"arenaRank":' + [int]$pos + ',"arenaLastRank":' + [int]$pos + ',"level":' + [int]$st.level + ',"score":' + $sw + ',"win":' + $win + ',"lose":' + $lose + ',"draw":0,"heimaNum":0,"totalValue":999999,"chief":{"id":"ME","name":"' + $nm + '","zone":' + [int]$script:cz + ',"level":' + [int]$st.level + '},"slots":' + $sj + ',"formation":{"tid":"FA000","level":1,"slots":' + $sj + '}}'
+  }
+  # the two lists of the arena platform: the real-time board's top 10 (our own row included at
+  # its place) + the next 9 challengers
+  function H-ArenaLists($bd, $st) {
+    $me = [int]$bd.me
+    $all = @(); $done = $false
     foreach ($x in $bd.rows) {
-      $rid = [string]$x.r.id
-      if ($rid.StartsWith('RT')) { $top += (H-RivalJ $x.r $x.pos) }
-      elseif ($rid.StartsWith('PZ')) { $pl += (H-RivalJ $x.r $x.pos) }
-      else { $nn += (H-RivalJ $x.r $x.pos) }
+      if (-not $done -and [int]$x.pos -gt $me) { $all += [pscustomobject]@{ pos = $me; j = (H-SelfRowJ $st $me) }; $done = $true }
+      $all += [pscustomobject]@{ pos = [int]$x.pos; j = (H-RivalJ $x.r $x.pos) }
     }
-    $nor = @($pl) + @($nn)
-    if ($nor.Count -gt 9) { $nor = $nor[0..8] }
+    if (-not $done) { $all += [pscustomobject]@{ pos = $me; j = (H-SelfRowJ $st $me) } }
+    $top = @(); $nor = @()
+    foreach ($a in $all) { if ([int]$a.pos -le 10) { $top += [string]$a.j } else { $nor += [string]$a.j } }
+    # the hill view shows the three slots right above the top ten (client fills 16..18 from
+    # rivals[1..3], reversed), so send exactly the three ranks that come after 10
+    if ($nor.Count -gt 3) { $nor = $nor[0..2] }
     return [pscustomobject]@{ top = $top; nor = $nor }
   }
   # look into another character's save: the per-save script state (hero growth, skills, talents)
@@ -2473,7 +2709,9 @@ $script:handler = {
     $rvS = @($rv | Sort-Object @{Expression = { [int64]$_.sc }; Descending = $true }, @{Expression = { [int]$_.rank }; Descending = $false })
     $me = $rvS.Count + 1
     $bi = 0
-    foreach ($r in $rvS) { $bi++; if ($my -gt [int64]$r.sc) { $me = $bi; break } }
+    # -ge: an equal score leaves us ABOVE that row (a tie must not push our own character
+    # below a rival we are level with)
+    foreach ($r in $rvS) { $bi++; if ($my -ge [int64]$r.sc) { $me = $bi; break } }
     if ($me -lt 1) { $me = 1 }
     if ($me -gt ($rvS.Count + 1)) { $me = $rvS.Count + 1 }
     $rows = @(); $bi = 0
@@ -2483,7 +2721,7 @@ $script:handler = {
   # arena block sent with every arena reply
   function H-ArenaJ2($st) {
     $bd = H-ArenaBoard $st
-    $rk = [int]$bd.me - 1
+    $rk = [int]$bd.me
     $hrk = $rk; if ((H-Has $st 'hrk') -and ([int]$st.hrk -lt $hrk)) { $hrk = [int]$st.hrk }
     # arena score IS the reputation: it moves with every arena win and orders the leaderboard
     $sw = [int64]0; if (H-Has $st 'shengwang') { $sw = [int64]$st.shengwang }
@@ -3022,21 +3260,77 @@ $script:handler = {
     foreach ($e in $pool) { $r -= [int][Math]::Max(1, [int]$e.weight); if ($r -lt 0) { return $e } }
     return $pool[0]
   }
-  # a freshly opened book: level 1, no pages, name taken from cfg bookUnlock
+  # written page roll; "advanced" writing (ID188 x80) does not hand out the C grade
+  function H-MijiRollEx($kind, $advanced) {
+    $tab = $null; try { $tab = H-CfgRow 'menpaimiji' $kind } catch {}
+    if (-not $tab) { return $null }
+    $pool = @(); $tot = 0
+    foreach ($pr in $tab.PSObject.Properties) {
+      $e = $pr.Value
+      if (-not $e -or -not $e.tid) { continue }
+      if ($advanced -and [string]$e.grade -eq 'C') { continue }
+      $w = [int]$e.weight; if ($w -le 0) { $w = 1 }
+      $pool += $e; $tot += $w
+    }
+    if ($pool.Count -eq 0) { return $null }
+    $r = $rng.Next([Math]::Max(1, $tot))
+    foreach ($e in $pool) { $r -= [int][Math]::Max(1, [int]$e.weight); if ($r -lt 0) { return $e } }
+    return $pool[0]
+  }
+  # a freshly opened book: level 1, the three display pages at level 1 with their base benefit id
   function H-MijiBookDefault($tid) {
     $nm = $tid
     $uc = $null; try { $uc = (H-CfgRow 'menpaimiji' 'bookUnlock').$tid } catch {}
     if ($uc -and $uc.name) { $nm = [string]$uc.name }
-    return [pscustomobject]@{ tid = $tid; name = $nm; level = 1; wuhun = 0; pages = @() }
+    $pages = [pscustomobject]@{
+      kexing = [pscustomobject]@{ level = 1; benefitId = 'kx001'; savedBenefitId = '' }
+      jueyao = [pscustomobject]@{ level = 1; benefitId = 'jy001'; savedBenefitId = '' }
+      aoyi   = [pscustomobject]@{ level = 1; benefitId = 'ay001'; savedBenefitId = '' }
+    }
+    return [pscustomobject]@{ tid = $tid; name = $nm; level = 1; wuhun = 0; specificPoints = 0; pages = $pages }
   }
-  function H-MijiPageJ($pg) {
-    if (-not $pg) { return '{}' }
-    return '{"idx":' + $(if (H-Has $pg 'idx') { [int]$pg.idx } else { 0 }) + ',"level":' + $(if (H-Has $pg 'level') { [int]$pg.level } else { 1 }) + ',"kind":"' + [string]$pg.kind + '","tid":"' + [string]$pg.tid + '","bonus":' + $(if (H-Has $pg 'bonus') { [double]$pg.bonus } else { 0 }) + '}'
+  $mijiTypes = @('kexing', 'jueyao', 'aoyi')
+  function H-MijiDefId($pt) {
+    if ($pt -eq 'kexing') { return 'kx001' }
+    if ($pt -eq 'jueyao') { return 'jy001' }
+    return 'ay001'
+  }
+  # one page as the client reads it: pages is an OBJECT keyed by pageType (not an array)
+  function H-MijiPageVal($b, $pt) {
+    $lv = 1; $bid = (H-MijiDefId $pt); $sv = ''
+    if (-not $b -or -not (H-Has $b 'pages') -or -not $b.pages) { return [pscustomobject]@{ level = $lv; benefitId = $bid; savedBenefitId = $sv } }
+    $p = $null
+    if ($b.pages -is [System.Array]) {
+      # older saves stored pages as an array of {idx,level,kind,tid,bonus}
+      foreach ($x in @($b.pages)) { if ($x -and [string]$x.kind -eq $pt) { $p = $x; break } }
+      if ($p) { $lv = [int]$p.level; if ($p.tid) { $bid = [string]$p.tid } }
+    } elseif (H-Has $b.pages $pt) {
+      $p = $b.pages.$pt
+      if ($p) {
+        if (H-Has $p 'level') { $lv = [int]$p.level }
+        if ((H-Has $p 'benefitId') -and $p.benefitId) { $bid = [string]$p.benefitId }
+        if ((H-Has $p 'savedBenefitId') -and $p.savedBenefitId) { $sv = [string]$p.savedBenefitId }
+      }
+    }
+    return [pscustomobject]@{ level = $lv; benefitId = $bid; savedBenefitId = $sv }
+  }
+  # turn any stored page shape into the object shape the client needs
+  function H-MijiPagesFix($b) {
+    if (-not $b) { return }
+    $o = [pscustomobject]@{
+      kexing = (H-MijiPageVal $b 'kexing')
+      jueyao = (H-MijiPageVal $b 'jueyao')
+      aoyi = (H-MijiPageVal $b 'aoyi')
+    }
+    $b | Add-Member -NotePropertyName pages -NotePropertyValue $o -Force
+  }
+  function H-MijiPageJ($b, $pt) {
+    $v = H-MijiPageVal $b $pt
+    $svJ = 'null'; if ($v.savedBenefitId) { $svJ = '"' + $v.savedBenefitId + '"' }
+    return '"' + $pt + '":{"level":' + [int]$v.level + ',"benefitId":"' + [string]$v.benefitId + '","savedBenefitId":' + $svJ + '}'
   }
   function H-MijiBookJ($b) {
     if (-not $b) { return '{}' }
-    $pg = @()
-    if (H-Has $b 'pages') { foreach ($x in @($b.pages)) { if ($x) { $pg += (H-MijiPageJ $x) } } }
     # the stored name can be lost (an older round saved it as "????"); fall back to the client
     # config name (menpaimiji.bookUnlock[tid].name) so the bu-zhen screen shows a real book name
     $nm = ''
@@ -3044,39 +3338,82 @@ $script:handler = {
     if (-not $nm -or $nm -match '^\?+$') {
       try { $uc = (H-CfgRow 'menpaimiji' 'bookUnlock').([string]$b.tid); if ($uc -and $uc.name) { $nm = [string]$uc.name } } catch {}
     }
-    return '{"tid":"' + [string]$b.tid + '","name":"' + $nm + '","level":' + $(if (H-Has $b 'level') { [int]$b.level } else { 1 }) + ',"locked":false,"wuhun":' + $(if (H-Has $b 'wuhun') { [int64]$b.wuhun } else { 0 }) + ',"pages":[' + ($pg -join ',') + '],"showType":"","showEndTime":0}'
+    $sp = 0; if (H-Has $b 'specificPoints') { $sp = [int]$b.specificPoints }
+    $pg = (H-MijiPageJ $b 'kexing') + ',' + (H-MijiPageJ $b 'jueyao') + ',' + (H-MijiPageJ $b 'aoyi')
+    return '{"tid":"' + [string]$b.tid + '","name":"' + $nm + '","level":' + $(if (H-Has $b 'level') { [int]$b.level } else { 1 }) + ',"specificPoints":' + $sp + ',"locked":false,"wuhun":' + $(if (H-Has $b 'wuhun') { [int64]$b.wuhun } else { 0 }) + ',"pages":{' + $pg + '}}'
   }
+  # request -> book tid: the client sends a 1-based position "index" (1..5), not a tid
+  function H-MijiTid($rq) {
+    $tid = ''
+    if ($rq -and (H-Has $rq 'tid')) { $tid = [string]$rq.tid }
+    if (-not $tid -and $rq) {
+      $ix = 0
+      foreach ($k in @('index', 'bookIndex')) { if (H-Has $rq $k) { $ix = [int]$rq.$k } }
+      if ($ix -ge 1 -and $ix -le 5) { $tid = 'mj00' + $ix }
+    }
+    return $tid
+  }
+  function H-MijiPageType($rq) {
+    $pt = ''
+    foreach ($k in @('pageType', 'pType')) { if ($rq -and (H-Has $rq $k)) { $pt = [string]$rq.$k } }
+    if (@('kexing', 'jueyao', 'aoyi') -notcontains $pt) { $pt = 'kexing' }
+    return $pt
+  }
+  function H-MijiBookLevelRow($lv) {
+    $tbl = $null; try { $tbl = H-CfgRow 'menpaimiji' 'bookLevelUp' } catch {}
+    if (-not $tbl) { return $null }
+    $e = @($tbl)
+    if ([int]$lv -lt $e.Count) { return $e[[int]$lv] }
+    return $e[$e.Count - 1]
+  }
+  # book store: five fixed slots mj001..mj005, in cfg order; the client builds five views and would
+  # crash on a shorter array
   function H-BookStoreJ($st) {
-    # md.bookStore.books is a POSITION-keyed ARRAY in this client: JSON object keys come back as
-    # strings, but the client indexes with numbers everywhere:
-    #   DeployView.updateMijiInfo -> md.bookStore.books[activeBook + 1].name
-    #   BookUtil.bookLocked/bookUncreate/bookUnlocked -> md.bookStore.books[index]
-    # Emitting it as an object keyed by tid made books[1] nil, which threw "attempt to index field
-    # '?' (a nil value)" inside updateMijiInfo; that exception aborted the rest of
-    # DeployView.updateAsBuZhen, so the miji card and the heroine card of the bu-zhen tab kept
-    # their .ccbi design defaults (that is why the heroine slot showed a formation placeholder
-    # name instead of a heroine name).
-    # Each entry still carries its tid so tid-based lookups can find it.
-    $arr = @()
-    if (H-Has $st 'books') {
-      foreach ($pr in $st.books.PSObject.Properties) {
-        $b = $pr.Value
-        if (-not $b) { continue }
-        $arr += (H-MijiBookJ $b)
+    $uc = $null; try { $uc = H-CfgRow 'menpaimiji' 'bookUnlock' } catch {}
+    $arr = @(); $prevLv = 0
+    for ($i = 1; $i -le 5; $i++) {
+      $t = 'mj00' + $i
+      $u = $null; if ($uc -and (H-Has $uc $t)) { $u = $uc.$t }
+      $b = $null; if ((H-Has $st 'books') -and $st.books -and (H-Has $st.books $t)) { $b = $st.books.$t }
+      $locked = $false
+      if ($u) {
+        $chLim = 0; if (H-Has $u 'chiefLevelLimit') { $chLim = [int]$u.chiefLevelLimit }
+        $lvLim = 0; if (H-Has $u 'bookLevelLimit') { $lvLim = [int]$u.bookLevelLimit }
+        if ($chLim -gt 0 -and [int]$st.level -lt $chLim) { $locked = $true }
+        if ($lvLim -gt 0 -and $prevLv -lt $lvLim) { $locked = $true }
+      }
+      if ($b) {
+        $j = H-MijiBookJ $b
+        $j = $j -replace ',"locked":false', (',"locked":' + $(if ($locked) { 'true' } else { 'false' }))
+        $arr += $j
+        $prevLv = 0; if (H-Has $b 'level') { $prevLv = [int]$b.level }
+      } else {
+        $arr += '{"tid":"' + $t + '","name":"","level":0,"specificPoints":0,"locked":' + $(if ($locked) { 'true' } else { 'false' }) + ',"wuhun":0,"pages":{},"create":true}'
+        $prevLv = 0
       }
     }
     # activeBook is a 0-BASED position (the client reads books[activeBook + 1]); ab1 holds a tid,
-    # so translate it instead of casting (casting a tid to int threw and killed the connection).
-    # While no book is equipped the key must be ABSENT: not_null() is only `x ~= nil`, so JSON null
-    # (cjson.null is truthy userdata) and 0 both pass the guard and then break the arithmetic.
+    # so translate it. While no book is equipped the key must be ABSENT.
     $abTail = ''
-    if ((H-Has $st 'ab1') -and $st.ab1 -and $arr.Count -gt 0) {
+    if ((H-Has $st 'ab1') -and $st.ab1) {
       $want = [string]$st.ab1
-      $pos = 0
-      foreach ($pr in $st.books.PSObject.Properties) { if ([string]$pr.Name -eq $want) { break }; $pos++ }
-      if ($pos -lt $arr.Count) { $abTail = ',"activeBook":' + $pos }
+      for ($i = 1; $i -le 5; $i++) { if (('mj00' + $i) -eq $want) { $abTail = ',"activeBook":' + ($i - 1) } }
     }
-    return '{"books":[' + ($arr -join ',') + '],"wuhun":{},"showBook":{}' + $abTail + '}'
+    $wh = 0; if (H-Has $st 'wuhun') { $wh = [int64]$st.wuhun }
+    return '{"books":[' + ($arr -join ',') + '],"wuhun":' + $wh + ',"showBook":' + (H-ShowBookJ $st) + $abTail + '}'
+  }
+  # cangjingge: idle shape is still a full object (every field present)
+  function H-ShowBookJ($st) {
+    $ty = ''; $bk = -1; $t0 = 0; $acc = 0; $nm = 0
+    if ((H-Has $st 'showBook') -and $st.showBook) {
+      $s = $st.showBook
+      if (H-Has $s 'showType') { $ty = [string]$s.showType }
+      if (H-Has $s 'showingBook') { $bk = [int]$s.showingBook }
+      if (H-Has $s 'startTime') { $t0 = [int64]$s.startTime }
+      if (H-Has $s 'accelerateCounter') { $acc = [int]$s.accelerateCounter }
+      if (H-Has $s 'normalShowCounter') { $nm = [int]$s.normalShowCounter }
+    }
+    return '{"showType":"' + $ty + '","showingBook":' + $bk + ',"startTime":' + $t0 + ',"accelerateCounter":' + $acc + ',"accelerateInterval":0,"exp_multiplier":1,"normalShowCounter":' + $nm + '}'
   }
   # ---- qiyu ("jianghu huodong") ----
   # QiyuView iterates md.eventInfo with pairs(); each entry needs reward_config / startTime / endTime.
@@ -5063,19 +5400,43 @@ $script:handler = {
           $resp = '{"success":false,"reason":"str_item_not_enough"' + $tail
           H-Log "heroine friend $hid refused: need $gtid x$num have $(H-BagGet $st.items $gtid)"
         } else {
-          if ($gtid) { H-BagSet $st.items $gtid ((H-BagGet $st.items $gtid) - $num) }
-          $fe = [int64]0; if (H-Has $own 'friendExp') { $fe = [int64]$own.friendExp }
-          $fe = $fe + ($num * 100)
-          $fl = [int][Math]::Floor($fe / 600)
-          if ($fl -gt 10) { $fl = 10 }
-          $own | Add-Member -NotePropertyName friendExp -NotePropertyValue $fe -Force
-          $own | Add-Member -NotePropertyName friendLevel -NotePropertyValue $fl -Force
-          $yield = $num * 10
-          $ch = [int]0; if (H-Has $own 'charm') { $ch = [int]$own.charm }
-          $own | Add-Member -NotePropertyName charm -NotePropertyValue ($ch + $yield) -Force
-          H-Save $st
-          $resp = '{"success":true,"heroine":' + (H-HeroineJ $st $hid) + ',"yield_charm":' + $yield + ',"bonus_list":[]' + $tail
-          H-Log "heroine friend $hid +$num $gtid -> lv $fl exp=$fe charm+$yield"
+          # the client's own rules: every gift item gives its cfg friendBonus points (daily cap
+          # items[tid].limit per heroine, dayLimit points per heroine); charm comes from charmBonus
+          $ic = $null; try { $ic = H-CfgRow 'items' $gtid } catch {}
+          $fb = 10; if ($ic -and (H-Has $ic 'friendBonus')) { $fb = [int]$ic.friendBonus }
+          $lim = 10; if ($ic -and (H-Has $ic 'limit')) { $lim = [int]$ic.limit }
+          $cb = 10; if ($ic -and (H-Has $ic 'charmBonus')) { $cb = [int]$ic.charmBonus }
+          $dl = @{}
+          if (H-Has $own 'fdl') { try { foreach ($pr in $own.fdl.PSObject.Properties) { $dl[$pr.Name] = [int]$pr.Value } } catch {} }
+          $used = 0; if ($gtid -and $dl.ContainsKey($gtid)) { $used = [int]$dl[$gtid] }
+          if ($gtid -and $used + $num -gt $lim) { $num = $lim - $used }
+          $fs0 = 0; if (H-Has $own 'fship') { $fs0 = [int]$own.fship }
+          $fsd0 = 0; if (H-Has $own 'fsd') { $fsd0 = [int]$own.fsd }
+          $add = $num * $fb
+          if ($fsd0 + $add -gt 600) { $add = 600 - $fsd0 }
+          if ($num -lt 1 -or $add -lt 1) {
+            $resp = '{"success":false,"reason":"str_over_limit"' + $tail
+            H-Log "heroine friend $hid refused: daily limit"
+          } else {
+            if ($gtid) { H-BagSet $st.items $gtid ((H-BagGet $st.items $gtid) - $num); $dl[$gtid] = $used + $num }
+            $fsp = $fs0 + $add
+            # level = how many ratio rows the points have reached (client getLevelFromFriendship)
+            $fl = 0
+            $ratios = $null; try { $ratios = @(H-CfgRow 'heroinesGift' 'ratios') } catch {}
+            if ($ratios) { foreach ($rr in $ratios) { if ($rr -and (H-Has $rr 'points') -and $fsp -ge [int]$rr.points) { $fl++ } } }
+            if ($fl -lt 1) { $fl = 1 }
+            $own | Add-Member -NotePropertyName fship -NotePropertyValue $fsp -Force
+            $own | Add-Member -NotePropertyName fsd -NotePropertyValue ($fsd0 + $add) -Force
+            $own | Add-Member -NotePropertyName friendExp -NotePropertyValue ([int64]$fsp) -Force
+            $own | Add-Member -NotePropertyName friendLevel -NotePropertyValue $fl -Force
+            $own | Add-Member -NotePropertyName fdl -NotePropertyValue ([pscustomobject]$dl) -Force
+            $yield = $num * $cb
+            $ch = [int]0; if (H-Has $own 'charm') { $ch = [int]$own.charm }
+            $own | Add-Member -NotePropertyName charm -NotePropertyValue ($ch + $yield) -Force
+            H-Save $st
+            $resp = '{"success":true,"heroine":' + (H-HeroineJ $st $hid) + ',"yield_charm":' + $yield + ',"bonus_list":[]' + $tail
+            H-Log "heroine friend $hid +$num $gtid -> lv $fl points=$fsp charm+$yield"
+          }
         }
       }
       if ($type -eq 318 -and $json -match '"hid"') {
@@ -5208,6 +5569,23 @@ $script:handler = {
           $up = @(); foreach ($t in ($usedT | Select-Object -Unique)) { $up += (H-ItemRef $st $t) }
           $resp = '{"success":true,"useItem":{' + ($up -join ',') + '},"hero":' + $hj + ',"heroes":[' + $hj + '],"addExp":' + $add + $tail
           H-Log "biguan hid=$hid +$add exp -> stage=$($bg.stage) level=$($bg.level) exp=$($bg.exp) $($ru.note)"
+        }
+      }
+      if ($type -eq 344 -or $type -eq 88) {
+        # rpcSetAsset {hid}: pick the chief portrait among the heroes this account owns
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $hid = [string]$rq.hid; if (-not $hid) { $hid = [string]$rq.asset }
+        $own = @($st.hero) + @($st.xheroes)
+        if ($hid -and ($own -contains $hid)) {
+          $st | Add-Member -NotePropertyName assetId -NotePropertyValue $hid -Force
+          H-Save $st
+          $resp = '{"success":true,"asset_id":"' + $hid + '","asset_hero_awaked":false' + $tail
+          H-Log "set asset -> $hid"
+        } else {
+          $resp = '{"success":false,"reason":"str_hero_not_exist"' + $tail
+          H-Log "set asset refused: $hid"
         }
       }
       if ($type -eq 65 -and $json -match '"passerId"') {
@@ -5522,7 +5900,7 @@ $script:handler = {
         $bd = H-ArenaBoard $st
         H-Save $st
         $t10j = @(); $norj = @()
-        $al = H-ArenaLists $bd; $t10j = @($al.top); $norj = @($al.nor)
+        $al = H-ArenaLists $bd $st; $t10j = @($al.top); $norj = @($al.nor)
         $resp = '{"success":true,"arena":' + (H-ArenaJ2 $st) + ',"top10":[' + ($t10j -join ',') + '],"rivals":[' + ($norj -join ',') + ']' + $tail
         H-Log "arena rivals: top10=$($t10j.Count) normal=$($norj.Count) me=$($bd.me)"
       }
@@ -5593,8 +5971,8 @@ $script:handler = {
         }
         $bd = H-ArenaBoard $st
         $newMe = [int]$bd.me
-        H-Prop $st 'rk' ($newMe - 1)
-        $hr = $newMe - 1; if ((H-Has $st 'hrk') -and ([int]$st.hrk -lt $hr)) { $hr = [int]$st.hrk }
+        H-Prop $st 'rk' $newMe
+        $hr = $newMe; if ((H-Has $st 'hrk') -and ([int]$st.hrk -lt $hr)) { $hr = [int]$st.hrk }
         H-Prop $st 'hrk' $hr
         # fight log row: ArenaHistoryNode reads type / time / opponentId / playerInfo.{name,level} /
         # context.{lost,arenaExp,arenaScore,arenaLevel}
@@ -5608,7 +5986,7 @@ $script:handler = {
         # so hand both lists back or the view is left with nil slots on return.
         $bd2 = H-ArenaBoard $st
         $t10j2 = @(); $norj2 = @()
-        $al2 = H-ArenaLists $bd2; $t10j2 = @($al2.top); $norj2 = @($al2.nor)
+        $al2 = H-ArenaLists $bd2 $st; $t10j2 = @($al2.top); $norj2 = @($al2.nor)
         $resp = '{"success":true,"win":' + $script:simWin + ',"arenaScoreAward":' + $gain + ',"arena":' + (H-ArenaJ2 $st) + ',"top10":[' + ($t10j2 -join ',') + '],"rivals":[' + ($norj2 -join ',') + '],"enemyName":"' + [string]$rival.name + '",' + $rep + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":0,"exp":0}' + (H-NeiliTail) + ',"bonus":[],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
         H-Log "arena combat vs $eid ($($rival.mainHero)) win rank $oldMe -> $newMe score+$gain"
       }
@@ -6052,28 +6430,29 @@ $script:handler = {
         H-Log "summit helper type=$type"
       }
       # ---------------- book store ("menpai miji") ----------------
-      if ($type -eq 276) {
-        # rpcShowBook: the list of books we can show
+      # ---- menpai miji: 281 sync, 269 create, 267 rename, 268 bind, 270/271 level up,
+      # 272/273/274/275 pages, 276-280 cangjingge. The client sends a 1-based "index" position
+      # (1..5) and page names kexing / jueyao / aoyi, never tids.
+      if ($type -eq 281 -or $type -eq 276) {
+        # rpcSynchronizeBookStore / rpcShowBook: the whole store (five slot array, wuhun, show)
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
         $resp = '{"success":true,"bookStore":' + (H-BookStoreJ $st) + $tail
       }
-      # ---- menpai miji: 269 create, 267 rename, 268 bind, 270/271 level up, 272/273/274/275 pages, 266 canwu
       if ($type -eq 269) {
-        # rpcCreateBook {tid}: open one of the cfg books (mj001..mj005)
+        # rpcCreateBook {index, newName, creditCost}: open one of the five cfg books
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
         $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
-        $tid = [string]$rq.tid
+        $tid = H-MijiTid $rq
         $uc = $null; try { $uc = (H-CfgRow 'menpaimiji' 'bookUnlock').$tid } catch {}
         if (-not $uc) {
           $resp = '{"success":false,"reason":"str_floating_43"' + $tail
-          H-Log "miji create $tid refused: unknown book"
         } elseif ((H-Has $st 'books') -and (H-Has $st.books $tid)) {
           $resp = '{"success":false,"reason":"str_already_owned"' + $tail
-          H-Log "miji create $tid refused: already owned"
         } else {
           $bon = H-MijiBookDefault $tid
+          if ($rq -and (H-Has $rq 'newName') -and [string]$rq.newName) { $bon.name = ([string]$rq.newName).Substring(0, [Math]::Min(7, ([string]$rq.newName).Length)) }
           $bm = $null; if (H-Has $st 'books') { $bm = $st.books }
           if (-not $bm) { $bm = [pscustomobject]@{} }
           $bm | Add-Member -NotePropertyName $tid -NotePropertyValue $bon -Force
@@ -6084,15 +6463,16 @@ $script:handler = {
           H-Log "miji create $tid ok level 1"
         }
       }
-      if ($type -eq 267 -and $json -match '"name"') {
-        # rpcUpdateBookName {tid, name}
+      if ($type -eq 267) {
+        # rpcUpdateBookName {index, newName}
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
         $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
-        $tid = [string]$rq.tid; $nm = [string]$rq.name
-        if ($nm.Length -gt 12) { $nm = $nm.Substring(0, 12) }
+        $tid = H-MijiTid $rq
+        $nm = ''; if ($rq -and (H-Has $rq 'newName')) { $nm = [string]$rq.newName } elseif ($rq -and (H-Has $rq 'name')) { $nm = [string]$rq.name }
+        if ($nm.Length -gt 7) { $nm = $nm.Substring(0, 7) }
         $b = $null; if ((H-Has $st 'books') -and (H-Has $st.books $tid)) { $b = $st.books.$tid }
-        if (-not $b) {
+        if (-not $b -or -not $nm) {
           $resp = '{"success":false,"reason":"str_floating_43"' + $tail
         } else {
           $b | Add-Member -NotePropertyName name -NotePropertyValue $nm -Force
@@ -6101,96 +6481,217 @@ $script:handler = {
           H-Log "miji rename $tid -> $nm"
         }
       }
-      if ($type -eq 268 -and $json -match '"tid"') {
-        # rpcUseBook {tid}: bind a book as the active one
+      if ($type -eq 268) {
+        # rpcUseBook {index}: bind a book as the active one (index 0 clears it)
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
         $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
-        $tid = [string]$rq.tid
-        if (-not ((H-Has $st 'books') -and (H-Has $st.books $tid))) {
-          $resp = '{"success":false,"reason":"str_floating_43"' + $tail
-        } else {
+        $tid = H-MijiTid $rq
+        if ($tid -and ((H-Has $st 'books') -and (H-Has $st.books $tid))) {
           $st | Add-Member -NotePropertyName ab1 -NotePropertyValue $tid -Force
           H-Save $st
           $resp = '{"success":true,"bookStore":' + (H-BookStoreJ $st) + $tail
           H-Log "miji bind $tid"
+        } else {
+          $resp = '{"success":false,"reason":"str_floating_43"' + $tail
         }
       }
-      if (($type -eq 270 -or $type -eq 271) -and $json -match '"tid"') {
-        # rpcUpgradeBook / rpcUpgradePage: spend wuhun to raise one level
+      if ($type -eq 270) {
+        # rpcUpgradeBook {index}: coin + wuhun cost of the next level; pays its specific points
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
         $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
-        $tid = [string]$rq.tid
+        $tid = H-MijiTid $rq
         $b = $null; if ((H-Has $st 'books') -and (H-Has $st.books $tid)) { $b = $st.books.$tid }
         if (-not $b) {
           $resp = '{"success":false,"reason":"str_floating_43"' + $tail
         } else {
           $lv = 1; if (H-Has $b 'level') { $lv = [int]$b.level }
-          $tbl = $null; try { $tbl = H-CfgRow 'menpaimiji' $(if ($type -eq 270) { 'bookLevelUp' } else { 'pageLevelUp' }) } catch {}
-          $entries = @(); if ($tbl) { $entries = @($tbl) }
-          $mx = $entries.Count
-          if ($mx -gt 0 -and $lv -ge $mx) {
+          $nx = H-MijiBookLevelRow ($lv + 1)
+          $wc = 0; $pts = 0
+          if ($nx) { if (H-Has $nx 'wuhunCost') { $wc = [int]$nx.wuhunCost }; if (H-Has $nx 'specificPoints') { $pts += [int]$nx.specificPoints }; if (H-Has $nx 'extraSpecificPoints') { $pts += [int]$nx.extraSpecificPoints } }
+          if ($lv -ge 60) {
             $resp = '{"success":false,"reason":"str_max_level"' + $tail
-            H-Log "miji upgrade $tid refused: max level $lv"
+          } elseif (-not $nx) {
+            $resp = '{"success":false,"reason":"str_max_level"' + $tail
           } else {
-            $b | Add-Member -NotePropertyName level -NotePropertyValue ($lv + 1) -Force
-            H-Save $st
-            $resp = '{"success":true,"book":' + (H-MijiBookJ $b) + ',"bookStore":' + (H-BookStoreJ $st) + $tail
-            H-Log "miji upgrade $tid level $($lv+1)"
+            $wh = 0; if (H-Has $st 'wuhun') { $wh = [int64]$st.wuhun }
+            if ($wh -lt $wc) {
+              $resp = '{"success":false,"reason":"str_wuhun_not_enough"' + $tail
+            } else {
+              $st | Add-Member -NotePropertyName wuhun -NotePropertyValue ([int64]($wh - $wc)) -Force
+              $b | Add-Member -NotePropertyName level -NotePropertyValue ($lv + 1) -Force
+              $sp = 0; if (H-Has $b 'specificPoints') { $sp = [int]$b.specificPoints }
+              $b | Add-Member -NotePropertyName specificPoints -NotePropertyValue ($sp + $pts) -Force
+              H-Save $st
+              $resp = '{"success":true,"book":' + (H-MijiBookJ $b) + ',"bookStore":' + (H-BookStoreJ $st) + ',"heroes":[]' + $tail
+              H-Log "miji upgrade $tid level $($lv+1) wuhun-$wc points+$pts"
+            }
           }
         }
       }
-      if ($type -eq 273 -or $type -eq 272) {
-        # rpcSavePage / rpcRefreshPage {tid, idx}: roll the page content from cfg and store it
+      if ($type -eq 271) {
+        # rpcUpgradePage {index, pType}: spend specific points of the book
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
         $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
-        $tid = [string]$rq.tid; $idx = 0
-        if ($null -ne $rq.idx) { $idx = [int]$rq.idx } elseif ($null -ne $rq.index) { $idx = [int]$rq.index }
+        $tid = H-MijiTid $rq; $pt = H-MijiPageType $rq
         $b = $null; if ((H-Has $st 'books') -and (H-Has $st.books $tid)) { $b = $st.books.$tid }
-        if (-not $b) {
-          $resp = '{"success":false,"reason":"str_floating_43"' + $tail
-        } else {
-          $kinds = @('aoyi', 'kexing', 'jueyao')
-          $kind = $kinds[$idx % 3]
-          $e = H-MijiRoll $kind
-          $pg = [pscustomobject]@{ idx = $idx; level = 1; kind = $kind; tid = $(if ($e) { [string]$e.tid } else { '' }); bonus = $(if ($e) { [double]$e.bonus } else { 0 }) }
-          $pages = @(); if (H-Has $b 'pages') { $pages = @($b.pages) }
-          $done = $false
-          for ($i = 0; $i -lt $pages.Count; $i++) { if ($pages[$i] -and [int]$pages[$i].idx -eq $idx) { $pages[$i] = $pg; $done = $true } }
-          if (-not $done) { $pages += $pg }
-          $b | Add-Member -NotePropertyName pages -NotePropertyValue $pages -Force
-          H-Save $st
-          $resp = '{"success":true,"book":' + (H-MijiBookJ $b) + ',"page":' + (H-MijiPageJ $pg) + ',"bookStore":' + (H-BookStoreJ $st) + $tail
-          H-Log "miji page $tid idx=$idx -> $kind/$($pg.tid)"
+        if (-not $b) { $resp = '{"success":false,"reason":"str_floating_43"' + $tail }
+        else {
+          H-MijiPagesFix $b
+          $pv = H-MijiPageVal $b $pt
+          $cost = 0
+          $tbl = $null; try { $tbl = H-CfgRow 'menpaimiji' 'pageLevelUp' } catch {}
+          if ($tbl) { $e = @($tbl); $ix = [int]$pv.level + 1; if ($ix -lt $e.Count) { $cost = [int]$e[$ix] } else { $cost = -1 } }
+          $sp = 0; if (H-Has $b 'specificPoints') { $sp = [int]$b.specificPoints }
+          if ($cost -lt 0) { $resp = '{"success":false,"reason":"str_max_level"' + $tail }
+          elseif ($sp -lt $cost) { $resp = '{"success":false,"reason":"str_specific_points_not_enough"' + $tail }
+          else {
+            $b | Add-Member -NotePropertyName specificPoints -NotePropertyValue ($sp - $cost) -Force
+            $pg = $b.pages.$pt
+            $pg | Add-Member -NotePropertyName level -NotePropertyValue ([int]$pv.level + 1) -Force
+            H-Save $st
+            $resp = '{"success":true,"book":' + (H-MijiBookJ $b) + ',"bookStore":' + (H-BookStoreJ $st) + ',"heroes":[]' + $tail
+            H-Log "miji page $tid/$pt -> level $([int]$pv.level + 1) pts-$cost"
+          }
         }
       }
-      if ($type -eq 274 -or $type -eq 275) {
-        # rpcRestorePage / rpcResetBook: drop the rolled pages
+      if ($type -eq 272) {
+        # rpcRefreshPage {index, pageType, refreshType}: write a new page with one golden pen
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
         $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
-        $tid = [string]$rq.tid
+        $tid = H-MijiTid $rq; $pt = H-MijiPageType $rq
+        $rt = 'normal'; if ($rq -and (H-Has $rq 'refreshType')) { $rt = [string]$rq.refreshType }
         $b = $null; if ((H-Has $st 'books') -and (H-Has $st.books $tid)) { $b = $st.books.$tid }
-        if (-not $b) {
-          $resp = '{"success":false,"reason":"str_floating_43"' + $tail
-        } else {
-          $b | Add-Member -NotePropertyName pages -NotePropertyValue @() -Force
-          $b | Add-Member -NotePropertyName level -NotePropertyValue 1 -Force
+        if (-not $b) { $resp = '{"success":false,"reason":"str_floating_43"' + $tail }
+        else {
+          $need = 20; if ($rt -eq 'advanced') { $need = 80 }
+          $have = H-BagGet $st.items 'ID188'
+          if ($have -lt $need) { $resp = '{"success":false,"reason":"str_item_not_enough"' + $tail }
+          else {
+            H-BagSet $st.items 'ID188' ($have - $need)
+            $e = H-MijiRollEx $pt ($rt -eq 'advanced')
+            H-MijiPagesFix $b
+            $pv = H-MijiPageVal $b $pt
+            $bid = $pv.benefitId; if ($e) { $bid = [string]$e.tid }
+            $pg = $b.pages.$pt
+            $pg | Add-Member -NotePropertyName benefitId -NotePropertyValue $bid -Force
+            H-Save $st
+            $resp = '{"success":true,"page":{' + (H-MijiPageJ $b $pt) + '},"book":' + (H-MijiBookJ $b) + ',"bookStore":' + (H-BookStoreJ $st) + ',"item":{"tid":"ID188","count":' + (H-BagGet $st.items 'ID188') + '},"heroes":[]' + $tail
+            H-Log "miji write $tid/$pt ($rt) -> $bid"
+          }
+        }
+      }
+      if ($type -eq 273 -or $type -eq 274) {
+        # rpcSavePage / rpcRestorePage {index, pageType}
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $tid = H-MijiTid $rq; $pt = H-MijiPageType $rq
+        $b = $null; if ((H-Has $st 'books') -and (H-Has $st.books $tid)) { $b = $st.books.$tid }
+        if (-not $b) { $resp = '{"success":false,"reason":"str_floating_43"' + $tail }
+        else {
+          H-MijiPagesFix $b
+          $pv = H-MijiPageVal $b $pt
+          $pg = $b.pages.$pt
+          if ($type -eq 273) { $pg | Add-Member -NotePropertyName savedBenefitId -NotePropertyValue ([string]$pv.benefitId) -Force }
+          elseif ($pv.savedBenefitId) { $pg | Add-Member -NotePropertyName benefitId -NotePropertyValue ([string]$pv.savedBenefitId) -Force }
           H-Save $st
-          $resp = '{"success":true,"book":' + (H-MijiBookJ $b) + ',"bookStore":' + (H-BookStoreJ $st) + $tail
+          $resp = '{"success":true,"book":' + (H-MijiBookJ $b) + ',"page":{' + (H-MijiPageJ $b $pt) + '},"bookStore":' + (H-BookStoreJ $st) + ',"heroes":[]' + $tail
+          H-Log "miji page $tid/$pt $(if ($type -eq 273) { 'saved' } else { 'restored' })"
+        }
+      }
+      if ($type -eq 275) {
+        # rpcResetBook {index}: back to level 1, default pages, no points
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $tid = H-MijiTid $rq
+        $b = $null; if ((H-Has $st 'books') -and (H-Has $st.books $tid)) { $b = $st.books.$tid }
+        if (-not $b) { $resp = '{"success":false,"reason":"str_floating_43"' + $tail }
+        else {
+          $def = H-MijiBookDefault $tid
+          $b | Add-Member -NotePropertyName level -NotePropertyValue 1 -Force
+          $b | Add-Member -NotePropertyName specificPoints -NotePropertyValue 0 -Force
+          $b | Add-Member -NotePropertyName pages -NotePropertyValue $def.pages -Force
+          H-Save $st
+          $resp = '{"success":true,"book":' + (H-MijiBookJ $b) + ',"bookStore":' + (H-BookStoreJ $st) + ',"coinCost":0,"creditCost":0,"heroes":[]' + $tail
           H-Log "miji reset $tid"
         }
       }
-      if ($type -eq 266) {
-        # rpcCanwu: dismantling output. Hand out the cfg material and refresh the model.
+      if ($type -eq 276 -and $json -match '"showType"') {
+        # rpcShowBook {bookIndex, showType}: start a cangjingge exhibition
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
-        $resp = '{"success":true,"bookStore":' + (H-BookStoreJ $st) + ',"item":null' + $tail
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $ty = [string]$rq.showType; $bi = 0
+        if ($rq -and (H-Has $rq 'bookIndex')) { $bi = [int]$rq.bookIndex }
+        $lim = @{ normal = 3; human = 0; earth = 0; heaven = 0 }
+        $nm = 0; if ((H-Has $st 'showBook') -and $st.showBook -and (H-Has $st.showBook 'normalShowCounter')) { $nm = [int]$st.showBook.normalShowCounter }
+        if (-not $lim.ContainsKey($ty)) { $resp = '{"success":false,"reason":"str_floating_43"' + $tail }
+        elseif ($ty -eq 'normal' -and $nm -ge 3) { $resp = '{"success":false,"reason":"str_over_limit"' + $tail }
+        else {
+          $cost = 0; $needGold = 0
+          if ($ty -eq 'human') { $needGold = 80 } elseif ($ty -eq 'earth') { $needGold = 240 } elseif ($ty -eq 'heaven') { $needGold = 480 }
+          if ($ty -eq 'normal') { $nm++ }
+          $st | Add-Member -NotePropertyName showBook -NotePropertyValue ([pscustomobject]@{ showType = $ty; showingBook = $bi; startTime = [int64]$now; accelerateCounter = 0; normalShowCounter = $nm }) -Force
+          H-Save $st
+          $resp = '{"success":true,"bookStore":' + (H-BookStoreJ $st) + ',"coinCost":' + $cost + ',"creditCost":' + $needGold + $tail
+          H-Log "cangjingge show $ty book=$bi"
+        }
       }
-      if ($type -ge 277 -and $type -le 280) {
-        # book show rewards / cancel / accelerate / list
+      if ($type -eq 277 -or $type -eq 278) {
+        # rpcGetBookShowReward / rpcGetCancelBookShowReward: 5 wuhun per minute, plus the type and
+        # level bonuses (bookShow[type].bonus + bookLevelUp[level].showBonus)
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $ty = ''; $t0 = 0; $bi = -1
+        if ((H-Has $st 'showBook') -and $st.showBook) {
+          $s = $st.showBook
+          if (H-Has $s 'showType') { $ty = [string]$s.showType }
+          if (H-Has $s 'startTime') { $t0 = [int64]$s.startTime }
+          if (H-Has $s 'showingBook') { $bi = [int]$s.showingBook }
+        }
+        $mins = 0; if ($t0 -gt 0) { $mins = [Math]::Floor(($now - $t0) / 60.0) }
+        $bon = 0.0
+        $sb = $null; try { $sb = H-CfgRow 'menpaimiji' 'bookShow' } catch {}
+        if ($sb -and $ty -and (H-Has $sb $ty) -and (H-Has $sb.$ty 'bonus')) { $bon += [double]$sb.$ty.bonus }
+        $lv = 1
+        if ($bi -ge 1 -and $bi -le 5 -and (H-Has $st 'books')) {
+          $t = 'mj00' + $bi
+          if (H-Has $st.books $t) { $b = $st.books.$t; if ($b -and (H-Has $b 'level')) { $lv = [int]$b.level } }
+        }
+        $lr = H-MijiBookLevelRow $lv
+        if ($lr -and (H-Has $lr 'showBonus')) { $bon += [double]$lr.showBonus }
+        $gain = [int64][Math]::Round(5.0 * $mins * (1.0 + $bon))
+        if ($type -eq 278) { $gain = [int64][Math]::Floor(5.0 * $mins * (1.0 + $bon) * 0.5) }
+        if ($gain -gt 0) {
+          $wh = 0; if (H-Has $st 'wuhun') { $wh = [int64]$st.wuhun }
+          $st | Add-Member -NotePropertyName wuhun -NotePropertyValue ([int64]($wh + $gain)) -Force
+        }
+        if ($type -eq 277 -or $type -eq 278) {
+          $st | Add-Member -NotePropertyName showBook -NotePropertyValue ([pscustomobject]@{ showType = ''; showingBook = -1; startTime = 0; accelerateCounter = 0; normalShowCounter = 0 }) -Force
+        }
+        H-Save $st
+        $resp = '{"success":true,"bookStore":' + (H-BookStoreJ $st) + ',"wuhunIncome":' + $gain + ',"minutes":' + $mins + $tail
+        H-Log "cangjingge reward $gain wuhun ($mins min)"
+      }
+      if ($type -eq 279) {
+        # rpcAccelerateBookShow: one ID194 shortens the running exhibition
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $have = H-BagGet $st.items 'ID194'
+        if ($have -le 0) { $resp = '{"success":false,"reason":"str_item_not_enough"' + $tail }
+        else {
+          H-BagSet $st.items 'ID194' ($have - 1)
+          if ((H-Has $st 'showBook') -and $st.showBook -and (H-Has $st.showBook 'startTime') -and [int64]$st.showBook.startTime -gt 0) { $st.showBook | Add-Member -NotePropertyName startTime -NotePropertyValue ([int64]$st.showBook.startTime - 3600) -Force }
+          H-Save $st
+          $resp = '{"success":true,"bookStore":' + (H-BookStoreJ $st) + ',"item":{"tid":"ID194","count":' + (H-BagGet $st.items 'ID194') + '}' + $tail
+        }
+      }
+      if ($type -eq 280) {
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
         $resp = '{"success":true,"bookStore":' + (H-BookStoreJ $st) + ',"list":[],"showList":[],"drops":[]' + $tail
@@ -6582,6 +7083,51 @@ $script:handler = {
           H-Log "upgrade formation $fid -> level $($target.level) consumed=$($cons -join ',')"
         } else {
           $resp = '{"success":true,"upgraded":false,"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        }
+      }
+      if ($type -eq 2) {
+        # rpcRegister {email, pass}: create an account. Anonymous registration (no fields) gets an
+        # invented id/pass, which the client stores in account.defaultId/defaultPass.
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $ac = H-AcctLoad
+        $id = [string]$rq.email; $pass = [string]$rq.pass
+        if (-not $id) {
+          $mx = 10000
+          foreach ($pp in @($ac.PSObject.Properties)) { if ($pp.Name -match '^[0-9]+$') { $n = [int]$pp.Name; if ($n -gt $mx) { $mx = $n } } }
+          $id = [string]($mx + 1)
+        }
+        if (-not $pass) { $pass = 'wxq' + (Get-Random -Minimum 100000 -Maximum 999999) }
+        if (H-Has $ac $id) { $pass = [string]$ac.$id.pass }
+        else {
+          $ac | Add-Member -NotePropertyName $id -NotePropertyValue ([pscustomobject]@{ pass = $pass; zones = @() }) -Force
+          H-AcctSave $ac
+        }
+        $resp = '{"success":true,"id":"' + $id + '","pass":"' + $pass + '"' + $tail
+        H-Log "register -> id=$id"
+      }
+      if ($type -eq 3) {
+        # rpcLogin {id, email, pass, zone}: check the credentials and bind the account to a zone
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $id = [string]$rq.id; if (-not $id) { $id = [string]$rq.email }
+        $pass = [string]$rq.pass
+        $ac = H-AcctLoad
+        $bad = $false
+        if (-not $id) { $bad = $true }
+        elseif (-not (H-Has $ac $id)) {
+          $ac | Add-Member -NotePropertyName $id -NotePropertyValue ([pscustomobject]@{ pass = $pass; zones = @() }) -Force
+          H-AcctSave $ac
+        } elseif ([string]$ac.$id.pass -and $pass -and [string]$ac.$id.pass -ne $pass) { $bad = $true }
+        if ($bad) {
+          $resp = '{"success":false,"reason":"str_account_password_error"' + $tail
+          H-Log "login refused id=$id"
+        } else {
+          $script:acct = $id
+          $z = H-AcctZone $ac $id ([int]$rq.zone)
+          $script:cz = [int]$z
+          $resp = '{"success":true,"id":"' + $id + '","zone":' + [int]$z + ',"pass":"' + $pass + '"' + $tail
+          H-Log "login id=$id -> zone $z state=$(H-StatePath)"
         }
       }
       $isLogin97 = ([string]$json -match '"zone"|"token"|"deviceId"')
