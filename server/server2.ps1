@@ -1573,7 +1573,7 @@ $script:handler = {
       $row = $null; try { $row = ($kv.Value | ConvertFrom-Json) } catch {}
       if (-not $row -or -not $row.part_ids -or -not $row.bonus) { continue }
       $all = $true
-      foreach ($pid in @($row.part_ids)) { if (-not $worn.ContainsKey([string]$pid)) { $all = $false; break } }
+      foreach ($partTid in @($row.part_ids)) { if (-not $worn.ContainsKey([string]$partTid)) { $all = $false; break } }
       if (-not $all) { continue }
       foreach ($b in @($row.bonus)) {
         if (-not $b -or -not $b.type) { continue }
