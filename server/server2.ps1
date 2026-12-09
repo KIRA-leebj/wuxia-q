@@ -146,6 +146,10 @@ $script:handler = {
   # but H-XnFlat/H-XeFlat bonuses are not added to the line-up while this is $true.
   # Set $script:xnOff = $false to bring the whole-team attribute bonus back.
   $script:xnOff = $true
+  # test-only switch (see H-SimBattle): WXQ_NOSKILL=1 forces normal attacks so the combo and counter
+  # rolls can be exercised against the maxed test line-up
+  $script:noSkill = $false
+  if ($env:WXQ_NOSKILL -eq '1') { $script:noSkill = $true }
 
   function H-StatePath {
     # multi-account: every game zone ("zone" 2..N) gets its own save file; zone 1 keeps state.json
@@ -1785,7 +1789,9 @@ $script:handler = {
         # plus the skill-release probability earned by special training (skill_add_rate, points).
         # Restored verbatim from the GitHub version (9cceffc) at the user's request.
         $kind = 'normal'; $skUse = $null
-        $skl = @($a.skl | Where-Object { $_ })
+        # test switch: WXQ_NOSKILL=1 makes every unit use plain normal attacks, which is the only way
+        # to exercise the lianji (combo) / counter paths against the maxed test line-up
+        $skl = @(); if (-not $script:noSkill) { $skl = @($a.skl | Where-Object { $_ }) }
         if ($skl.Count -gt 0) {
           $tot = 0; foreach ($sk in $skl) { $tot += [int][Math]::Max(1, [double]$sk.w) }
           # draw variable renamed ($dr): it used to overwrite the round counter $r, so the tuxi
@@ -1828,7 +1834,7 @@ $script:handler = {
         # therefore produced inside the target loop below.
         $kindJ = '"normal"'
         if ($kind -ne 'normal') { $kindJ = '"' + $kind + '"' }
-        $tgtJ = @()
+        $tgtJ = @(); $lastNormal = $null
         $first = $true
         $aKey = "$($a.side):$($a.slot)"
         # xixue ("guiyuan") and hunhou ("huichun") are rolled once per action
@@ -1929,6 +1935,8 @@ $script:handler = {
           $dmg = [Math]::Max(1, [int]$dmg)
           $after = $t2hp - $dmg
           $hpNow[$tKey] = $after
+          # remember the primary normal hit so the lianji (combo) roll below can replay it
+          if ($kind -eq 'normal' -and $isPrim) { $lastNormal = @{ tgt = $t2; dmg = $dmg; after = $after } }
           # xixue heals the attacker for half the damage dealt
           if ($xixueOn -and $a.hp -gt 0) {
             $hpNow[$aKey] = [Math]::Min($a.hp, $hpNow[$aKey] + [int]($dmg * 0.5))
@@ -1951,6 +1959,53 @@ $script:handler = {
         }
         if ($tgtJ.Count -gt 0) {
           $acts += '[' + $a.side + ',' + $kindJ + ',' + $a.slot + ',[[' + ($tgtJ -join '],[') + ']]]'
+        }
+        # ---- lianji (combo) -------------------------------------------------------------
+        # The client only shows a "lianji" floating text for hdcr bit 5; it does NOT replay the
+        # attack by itself, but it plays every action of a round in order, so a combo is a SECOND
+        # action with the same side/position (cl_src.lua 288510 doNextAction, no de-dup). The extra
+        # hit cannot crit and the victim may still dodge it.
+        if ($kind -eq 'normal' -and $lastNormal -and [double]$a.lianji -gt 0) {
+          $ljRate = [Math]::Min(100.0, (H-StatPct $a.lianji $a.lv))
+          $lt = $lastNormal.tgt
+          $ltKey = "$($lt.side):$($lt.slot)"
+          if ($ljRate -gt 0 -and $hpNow[$ltKey] -gt 0 -and (($rng.NextDouble() * 100.0) -lt $ljRate)) {
+            $ltHp = $hpNow[$ltKey]
+            $hitRate2 = 80.0 + (H-StatPct $a.hr $a.lv) - (H-StatPct $lt.dr $lt.lv)
+            if ($hitRate2 -gt 100.0) { $hitRate2 = 100.0 }
+            if ($hitRate2 -lt 20.0) { $hitRate2 = 20.0 }
+            if (($rng.NextDouble() * 100.0) -ge $hitRate2) {
+              $hd2 = '000000000000000'
+              $acts += '[' + $a.side + ',"normal",' + $a.slot + ',[[' + [string]$lt.slot + ',0,' + $ltHp + ',' + $lt.hp + ',"' + $hd2 + '",' + $hpNow[$aKey] + ',' + $a.hp + ']]]'
+            } else {
+              $dmg2 = $lastNormal.dmg
+              $after2 = [Math]::Max(0, $ltHp - $dmg2)
+              $hpNow[$ltKey] = $after2
+              $hd2 = '100010000000000'
+              $acts += '[' + $a.side + ',"normal",' + $a.slot + ',[[' + [string]$lt.slot + ',' + $dmg2 + ',' + $after2 + ',' + $lt.hp + ',"' + $hd2 + '",' + $hpNow[$aKey] + ',' + $a.hp + ']]]'
+              H-Log ("combo: side " + $a.side + " slot " + $a.slot + " hits " + $lt.slot + " for " + $dmg2)
+            }
+          }
+        }
+        # ---- counter (fan ji) ----------------------------------------------------------
+        # kind "counter" is a client-supported single-target normal attack (cl_src.lua 288616,
+        # 408197) that floats "str_lua_24". Only a front-column defender counters, the chance grows
+        # with its dex, and a counter never triggers another counter.
+        if ($kind -eq 'normal' -and $tg) {
+          $tgKey2 = "$($tg.side):$($tg.slot)"
+          if ($hpNow[$tgKey2] -gt 0 -and (H-SlotCol ([int]$tg.slot - 1)) -eq 1) {
+            $ctRate = [Math]::Min(60.0, 10.0 + (H-StatPct $tg.dex $tg.lv) / 2.0)
+            if ($ctRate -gt 0 -and (($rng.NextDouble() * 100.0) -lt $ctRate)) {
+              $cdm = $tg.ap * (0.9 + 0.2 * $rng.NextDouble()) - $a.dp * 0.5
+              if ($cdm -lt ($tg.ap * 0.15)) { $cdm = $tg.ap * 0.15 }
+              $cdm = [Math]::Max(1, [int]$cdm)
+              $aAfter = [Math]::Max(0, $hpNow[$aKey] - $cdm)
+              $hpNow[$aKey] = $aAfter
+              $hd3 = '100000000000000'
+              $acts += '[' + $tg.side + ',"counter",' + $tg.slot + ',[[' + [string]$a.slot + ',' + $cdm + ',' + $aAfter + ',' + $a.hp + ',"' + $hd3 + '",' + $hpNow[$tgKey2] + ',' + $tg.hp + ']]]'
+              H-Log ("counter: side " + $tg.side + " slot " + $tg.slot + " hits back " + $a.slot + " for " + $cdm)
+            }
+          }
         }
       }
       if ($acts.Count -gt 0) { $roundsJ += '[' + ($acts -join ',') + ']' }

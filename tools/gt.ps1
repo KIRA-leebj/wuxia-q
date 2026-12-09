@@ -36,7 +36,10 @@ foreach ($ln in (& $adb -s $dev shell "dumpsys activity activities")) {
   if ($ln -match 'Display #(\d+)') { $cur = [int]$Matches[1] }
   elseif ($ln -match 'topResumedActivity=.*com\.wxqzmhscb\.mly') { $disp = $cur; break }
 }
-$k = 1.28; if ($disp -eq 0) { $k = 0.64 }
+# Taps and screenshots use SCREENSHOT PIXEL coordinates (1920x1080 on this MuMu instance): the device
+# input space equals the captured frame, so no scaling. (The old 0.64 factor mapped a 2000x1125 image
+# viewer onto a 1280x720 logical screen and silently missed every button on a 1920x1080 VM.)
+$k = 1.0
 $logFile = "$root\notes\server.log"
 $before = 0; if (Test-Path $logFile) { $before = (Get-Item $logFile).Length }
 & $adb -s $dev logcat -c
@@ -44,21 +47,19 @@ if ($Tap) {
   foreach ($p in $Tap.Split(';')) {
     $xy = $p.Split(',')
     $x = [int]([double]$xy[0] * $k); $y = [int]([double]$xy[1] * $k)
-    & $adb -s $dev shell "input -d $disp swipe $x $y $x $y $Hold"
+    if ($dev -match '16416' -and $disp -eq 0) { & $adb -s $dev shell "input swipe $x $y $x $y $Hold" }
+    else { & $adb -s $dev shell "input -d $disp swipe $x $y $x $y $Hold" }
     Start-Sleep -Milliseconds 900
   }
 }
 Start-Sleep -Milliseconds ([int]($Wait * 1000))
 if ($Shot) {
-  $ids = @((& $adb -s $dev shell "dumpsys SurfaceFlinger --display-id") | ForEach-Object { if ($_ -match 'Display (\d+)') { $Matches[1] } })
-  $best = $null; $bestSz = 0
-  foreach ($i in $ids) {
-    if ($disp -ne 0 -and $i -eq $ids[0]) { continue }
-    & $adb -s $dev shell "screencap -d $i -p /sdcard/gt_$i.png"
-    $sz = [int64]((& $adb -s $dev shell "stat -c %s /sdcard/gt_$i.png") -join '')
-    if ($sz -gt $bestSz) { $bestSz = $sz; $best = $i }
-  }
-  if ($best) { & $adb -s $dev pull "/sdcard/gt_$best.png" "$root\notes\$Shot.png" | Out-Null; "shot notes\$Shot.png ($bestSz bytes)" }
+  # capture the DEFAULT display: the per-display SurfaceFlinger ids can belong to a stale surface
+  # (that produced identical "frozen" frames while the real screen kept updating)
+  & $adb -s $dev shell "screencap -p /sdcard/gt_cur.png" | Out-Null
+  & $adb -s $dev pull "/sdcard/gt_cur.png" "$root\notes\$Shot.png" 2>$null | Out-Null
+  $sz = 0; if (Test-Path "$root\notes\$Shot.png") { $sz = (Get-Item "$root\notes\$Shot.png").Length }
+  "shot notes\$Shot.png ($sz bytes)"
 }
 $lc = & $adb -s $dev logcat -d
 $errs = @($lc | Select-String -Pattern 'LUA ERROR' -Context 0, 9)
