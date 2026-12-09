@@ -36,3 +36,5 @@
 # scratch backups of the server script
 *.before-*
 *.preinit
+# runtime arena roster shared by every character (re-rolled when absent)
+/server/arena.json
