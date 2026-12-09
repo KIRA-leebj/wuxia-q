@@ -85,6 +85,10 @@ $script:handler = {
   $script:pinItems = @{}
   foreach ($pt in @('ID005', 'ID006', 'ID009', 'ID016', 'ID098', 'ID099', 'ID100')) { $script:pinItems[$pt] = 999 }
   for ($pi = 86; $pi -le 97; $pi++) { $script:pinItems[('ID0' + $pi)] = 999 }
+  # soul-stone wash pills (ordinary / advanced / value-only / lock) stay fixed too
+  foreach ($pt in @('ID1315', 'ID1316', 'ID1317', 'ID1319')) { $script:pinItems[$pt] = 999 }
+  # zhulian (forge-link) stones and the pass/rebirth tokens that go with them
+  foreach ($pt in @('ID075', 'ID076', 'ID077', 'ID775', 'ID795', 'ID181')) { $script:pinItems[$pt] = 999 }
   # training ground: 3 random exercises (cfg xiulian.items, weighted by refresh_weight) + done flags
   function H-XiulianRoll($st) {
     $items = H-CfgRow 'xiulian' 'items'
@@ -423,7 +427,10 @@ $script:handler = {
     $lo = [double]$r.attrMin; $hi = [double]$r.attrMax
     $v = $lo + ($hi - $lo) * (0.5 + 0.5 * $rng.NextDouble())
     if ([string]$r.attrType -eq 'value') { $v = [Math]::Max(1, [Math]::Round($v)) } else { $v = [Math]::Max(0.001, [Math]::Round($v, 3)) }
-    return [pscustomobject]@{ t = [string]$r.tid; v = $v }
+    # an attribute that carries a "condition" (ID1319 = the soul-stone fairy) is an EXCLUSIVE
+    # attribute and has to be activated before it counts; ordinary stats never need that
+    $need = 0; if ($r.PSObject.Properties.Name -contains 'condition' -and $r.condition) { $need = 1 }
+    return [pscustomobject]@{ t = [string]$r.tid; v = $v; c = $need }
   }
   function H-StoneNew($st, $tid) {
     $n = 1; foreach ($x in @($st.ss)) { if ($x -and [int](([string]$x.id).Substring(2)) -ge $n) { $n = [int](([string]$x.id).Substring(2)) + 1 } }
@@ -439,7 +446,11 @@ $script:handler = {
     $ap = @()
     foreach ($a in @($s.at)) {
       $r = H-StoneRow $sub $a.t; if (-not $r) { continue }
-      $act = 'true'; if ($a.PSObject.Properties.Name -contains 'a' -and [int]$a.a -eq 0) { $act = 'false' }
+      # Only an EXCLUSIVE attribute (cfg row with a condition such as ID1319) can be inactive and
+      # need the soul-stone fairy. Ordinary stats are always usable, whatever an old save stored.
+      $act = 'true'
+      $excl = ($r.PSObject.Properties.Name -contains 'condition' -and $r.condition)
+      if ($excl -and $a.PSObject.Properties.Name -contains 'a' -and [int]$a.a -eq 0) { $act = 'false' }
       $ap += '{"attrTid":"' + $a.t + '","attrName":"' + $r.attrName + '","attrType":"' + $r.attrType + '","attrValue":' + ([double]$a.v).ToString([Globalization.CultureInfo]::InvariantCulture) + ',"activation":' + $act + '}'
     }
     return '{"id":"' + $s.id + '","tid":"' + $s.tid + '","subtype":"' + $sub + '","grade":' + [Math]::Max(1, [Math]::Min(4, $ap.Count - 4)) + ',"hid":"' + $s.hid + '","value":' + (1000 * $ap.Count) + ',"attrSize":' + $ap.Count + ',"mainAttr":[' + ($ap -join ',') + ']}'
@@ -1183,6 +1194,7 @@ $script:handler = {
     return '[' + ($j -join ',') + ']'
   }
   function H-KoujueJ($tid, $instId) {
+    $tid = ([string]$tid -split '#')[0]
     # level comes from the save's kjl map (written by 199 rpcUpgradeKoujue). It used to be hardcoded
     # to 1, so the upgrade screen treated every koujue as a level-1 entry and could not compose.
     #
@@ -1403,6 +1415,33 @@ $script:handler = {
     while ($lv -lt $arr.Count -and $ex -ge [int64]$arr[$lv - 1]) { $ex = $ex - [int64]$arr[$lv - 1]; $lv++ }
     return $lv
   }
+  # title tokens (chenghao "pai" items): item tid -> the title it feeds plus the exp it gives.
+  # Matching is done on the STRING KEY, not the localized text: chenghao.txt names the title
+  # "str_TB001_name" and the token item is named "str_ID026_name"; their texts happen to be
+  # "<title>\u724c" but reading strings.json is not an option (that file has duplicate keys and
+  # ConvertFrom-Json refuses it). Instead we resolve the pair through the ONE place that maps a
+  # title to its token: the item's own name key shares the title's name key with a suffix, so we
+  # build the map from the zh text only when available and fall back to the explicit table below.
+  function H-ChenghaoTokenMap() {
+    if ($script:chTokMap) { return $script:chTokMap }
+    $m = @{}
+    # explicit pairs read off the cfg: token item -> title, exp from items.txt effect
+    $pairs = @{
+      'ID026' = 'TB001'; 'ID027' = 'TB001'; 'ID028' = 'TB002'; 'ID029' = 'TB003'
+      'ID030' = 'TB004'; 'ID031' = 'TB005'; 'ID032' = 'TB006'; 'ID036' = 'TB009'
+      'ID037' = 'TB010'; 'ID079' = 'TB011'; 'ID084' = 'TB012'; 'ID112' = 'TB013'
+      'ID611' = 'TB007'; 'ID622' = 'TB021'; 'ID1274' = 'TB040'; 'ID1311' = 'TB041'
+      'ID1312' = 'TB042'; 'ID1346' = 'TB045'
+    }
+    foreach ($k in $pairs.Keys) {
+      $ic = $null; try { $ic = H-CfgRow 'items' $k } catch {}
+      $ex = 2.0
+      if ($ic -and (H-Has $ic 'effect')) { try { $ex = [double]$ic.effect } catch {} }
+      $m[$k] = @{ tid = $pairs[$k]; exp = $ex }
+    }
+    $script:chTokMap = $m
+    return $m
+  }
   # ---- titles (chenghao) -------------------------------------------------------------------
   # md.chenghao.entries[tid] = { level, props } where each prop is
   # { attrName, attrType, attrPosition, attrVal }. The client sums every entry whose level > 0 and
@@ -1420,16 +1459,24 @@ $script:handler = {
         $lv = 0
         try { $lv = [int]$pr.Value.level } catch {}
         if ($lv -lt 0) { $lv = 0 }
+        $exp0 = 0
+        try { if (H-Has $pr.Value 'exp') { $exp0 = [int64]$pr.Value.exp } } catch {}
         if ($lv -gt 0) { $lvl++ }
+        # the client reads data.props[1..3] by NUMERIC index (ChenghaoSlotView.update loops
+        # for i=1,3), so props must be an ARRAY, not a keyed object
         $pp = @()
         foreach ($q in @($c.props)) {
           if (-not $q -or -not $q.attrName) { continue }
           $av = 0.0
           if ($lv -gt 0) { $av = [double]$q.basePropVal + ([double]$q.incPropVal * ($lv - 1)) }
-          $key = ([string]$q.attrName) + ':' + ([string]$q.attrType) + ':' + ([string]$q.attrPosition)
-          $pp += ('"' + $key + '":{"attrName":"' + [string]$q.attrName + '","attrType":"' + [string]$q.attrType + '","attrPosition":"' + [string]$q.attrPosition + '","attrVal":' + $av + '}')
+          $pp += ('{"attrName":"' + [string]$q.attrName + '","attrType":"' + [string]$q.attrType + '","attrPosition":"' + [string]$q.attrPosition + '","attrVal":' + $av + '}')
         }
-        $parts += ('"' + $tid + '":{"tid":"' + $tid + '","level":' + $lv + ',"props":{' + ($pp -join ',') + '}}')
+        # "order" drives the client sort (getEntrySortWeight reads entry.order and subtracts 10000
+        # when the title is active), so it has to travel with every entry
+        $ord = 0; if (H-Has $c 'order') { $ord = [int]$c.order }
+        # NOT a double closing brace here: the entry object needs exactly one }, the entries object is
+        # closed by the caller. An extra } broke the whole gamedata reply once any title existed.
+        $parts += ('"' + $tid + '":{"tid":"' + $tid + '","level":' + $lv + ',"exp":' + $exp0 + ',"order":' + $ord + ',"props":[' + ($pp -join ',') + ']}')
       }
     }
     return '{"entries":{' + ($parts -join ',') + '},"activeNum":' + $lvl + '}'
@@ -1538,7 +1585,10 @@ $script:handler = {
     }
     $btp2P = @()
     if ($hc -and (H-Has $hc 'bonusTp2')) { foreach ($x in @($hc.bonusTp2)) { $btp2P += ([string]([double]$x)) } }
-    return '{"tid":"' + $tid + '","level":' + $lv + ',"tpLevel":' + $tp + ',"exp":' + $ex + ',"charm":' + $ch + ',"friendLevel":' + $fl + ',"friendExp":' + $fe + ',"value":' + [int][Math]::Round($val) + ',"benefit":' + $bj + ',"friendship_benefit":' + (H-XnFriendBenefitJ $tid $fl) + ',"suit_benefit":' + (H-XnSuitBenefitJ $st $tid) + ',"bonusType":"' + $bt + '","bonusType2":"' + $bt2 + '","bonus":' + $bn + ',"bonus2":' + $bn2 + ',"bonusTp":[' + ($btpP -join ',') + '],"bonusTp2":[' + ($btp2P -join ',') + '],"equips":' + (H-XeSlotsJ $st $tid) + ',"equipShards":{},"shards":{},"friendship_items_limit":{},"states":[]}'
+    $luc = $null; if ($o) { $luc = H-XnLuc $st $tid }
+    $lct = 0; $lcc = 0; $lcg = 0
+    if ($luc) { $lct = [int]$luc.talk; $lcc = [int]$luc.care; $lcg = [int]$luc.gift }
+    return '{"tid":"' + $tid + '","level":' + $lv + ',"tpLevel":' + $tp + ',"exp":' + $ex + ',"charm":' + $ch + ',"friendLevel":' + $fl + ',"friendExp":' + $fe + ',"value":' + [int][Math]::Round($val) + ',"benefit":' + $bj + ',"friendship_benefit":' + (H-XnFriendBenefitJ $tid $fl) + ',"suit_benefit":' + (H-XnSuitBenefitJ $st $tid) + ',"bonusType":"' + $bt + '","bonusType2":"' + $bt2 + '","bonus":' + $bn + ',"bonus2":' + $bn2 + ',"bonusTp":[' + ($btpP -join ',') + '],"bonusTp2":[' + ($btp2P -join ',') + '],"levelUpCounter":{"talk":' + $lct + ',"care":' + $lcc + ',"gift":' + $lcg + '},"equips":' + (H-XeSlotsJ $st $tid) + ',"equipShards":{},"shards":{},"friendship_items_limit":{},"states":[],"levelUpCounter":{"talk":0,"care":0,"gift":0}}'
   }
   # ---- heroine equip suits ---------------------------------------------------------------
   # cfg.heroineEquipSuits: 11 rows {part_ids:[3 equip tids], bonus:[{type, value}]}. Wearing all
@@ -1609,6 +1659,25 @@ $script:handler = {
     foreach ($k in @($acc.Keys)) { $p += ('"' + $k + '":' + ([double]$acc[$k])) }
     return '{' + ($p -join ',') + '}'
   }
+  # Heroine daily action counters. The client's level-up panel reads
+  # heroine.levelUpCounter[way] and shows cfg.heroineLevelup.ways[way].times - that counter
+  # (cl_src.lua 243131-243142); without the field updateWays throws "attempt to index field
+  # 'levelUpCounter'", which is what froze the panel after every level-up. Stored per heroine in the
+  # save as xn[tid].luc = { d = yyyyMMdd, talk = n, care = n, gift = n } and reset on a new day.
+  function H-XnLuc($st, $tid) {
+    $today = (Get-Date).ToString('yyyyMMdd')
+    # kept in a top-level map (save: xluc[tid] = {d, talk, care, gift}): H-Load rebuilds the xn
+    # entries with only the known fields, so anything stored inside them is dropped on load
+    if (-not (H-Has $st 'xluc')) { $st | Add-Member -NotePropertyName xluc -NotePropertyValue ([pscustomobject]@{}) -Force }
+    if (-not (H-Has $st.xluc $tid)) { $st.xluc | Add-Member -NotePropertyName $tid -NotePropertyValue ([pscustomobject]@{ d = $today; talk = 0; care = 0; gift = 0 }) -Force }
+    $luc = $st.xluc.([string]$tid)
+    if (-not (H-Has $luc 'd') -or [string]$luc.d -ne $today) {
+      $luc | Add-Member -NotePropertyName d -NotePropertyValue $today -Force
+      foreach ($k in @('talk', 'care', 'gift')) { $luc | Add-Member -NotePropertyName $k -NotePropertyValue 0 -Force }
+    }
+    foreach ($k in @('talk', 'care', 'gift')) { if (-not (H-Has $luc $k)) { $luc | Add-Member -NotePropertyName $k -NotePropertyValue 0 -Force } }
+    return $luc
+  }
   # md.heroines is a map keyed by heroine tid; an empty object is valid and keeps the pages happy
   function H-HeroinesJ($st) {
     $p = @()
@@ -1650,6 +1719,16 @@ $script:handler = {
       $eb = H-EquipBonus $st $tid
       $fb = H-FormBonus $st $bi
       foreach ($k in @($fb.Keys)) { $eb[$k] = [double]$eb[$k] + [double]$fb[$k] }
+      # titles (chenghao) are bucketed by formation row: a front cell takes the "front" column of
+      # every active title, a middle cell the "middle" column, a back cell the "back" one
+      $cbAll = H-ChenghaoBonus $st
+      if ($cbAll.Count -gt 0) {
+        $rowKey = H-SlotRow $bi
+        if ($cbAll.ContainsKey($rowKey)) {
+          $cb = $cbAll[$rowKey]
+          foreach ($k in @($cb.Keys)) { $eb[$k] = [double]$eb[$k] + [double]$cb[$k] }
+        }
+      }
       $lv = 1; $ex = 0; $hid = 1
       if ($tid -eq [string]$st.hero) {
         $lv = [int]$st.heroLevel; $ex = $st.heroExp
@@ -3269,6 +3348,9 @@ $script:handler = {
         $kjParts = @()
         foreach ($kp in $st.koujues.PSObject.Properties) {
           $kn = [string]$kp.Name
+          # only real cfg rows may be emitted: a phantom instance key would crash the client
+          if ($kn -notmatch '^koujue\d') { continue }
+          if (-not (H-CfgRow 'koujue' $kn)) { continue }
           $kc = 0; try { $kc = [int]$kp.Value } catch {}
           # a consumed koujue must NOT come back: skip empty rows instead of flooring to 1
           if ($kc -le 0) { continue }
@@ -3591,6 +3673,48 @@ $script:handler = {
             $resp = '{"success":true,"data":[' + ($dl -join ',') + '],"list":{' + ($ll -join ',') + '}' + $tail
           }
           H-Log "open box $box x$bn needKey=$needKey got=$($ll -join ',') left=$(H-BagGet $st.items $box)"
+        }
+      }
+      if ($type -eq 107 -and $json -match '"id"') {
+        # rpcUseItem {id}: use one item from the bag. Only the title tokens (chenghao "pai") are
+        # wired here: each adds exp to its title and levels the title up when the bar fills.
+        $uid = ''
+        try { $rq = $json | ConvertFrom-Json; if ($rq.id) { $uid = [string]$rq.id } } catch {}
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $tok = H-ChenghaoTokenMap
+        if (-not $uid -or -not $tok.ContainsKey($uid) -or (H-BagGet $st.items $uid) -le 0) {
+          $resp = '{"success":false,"reason":"str_item_not_enough"' + $tail
+          H-Log "useItem $uid refused (not a title token or none owned)"
+        } else {
+          $tk = $tok[$uid]
+          $chId = [string]$tk.tid
+          $addExp = [int64]$tk.exp
+          if (-not $st.PSObject.Properties.Name.Contains('ch')) { $st | Add-Member -NotePropertyName ch -NotePropertyValue ([pscustomobject]@{}) -Force }
+          $cur = $null
+          if ($st.ch.PSObject.Properties.Name -contains $chId) { $cur = $st.ch.$chId }
+          $lv = 0; $ex = [int64]0
+          if ($cur) { try { $lv = [int]$cur.level } catch {}; try { $ex = [int64]$cur.exp } catch {} }
+          $ex = $ex + $addExp
+          # level up while the exp covers the next threshold (cfg levelExp is cumulative from level 1)
+          $cc = H-CfgRow 'chenghao' $chId
+          $levExp = @(); if ($cc -and $cc.levelExp) { $levExp = @($cc.levelExp) }
+          $up = $false
+          while ($lv -lt $levExp.Count) {
+            $need = [int64]$levExp[$lv]
+            if ($ex -lt $need) { break }
+            $ex = $ex - $need
+            $lv = $lv + 1
+            $up = $true
+            if ($lv -ge $levExp.Count) { break }
+          }
+          if ($lv -ge $levExp.Count) { $ex = 0 }
+          $st.ch | Add-Member -NotePropertyName $chId -NotePropertyValue ([pscustomobject]@{ level = $lv; exp = $ex }) -Force
+          H-BagSet $st.items $uid ((H-BagGet $st.items $uid) - 1)
+          H-Save $st
+          $chJ = H-ChenghaoJ $st
+          $resp = '{"success":true,"useItem":{' + (H-ItemRef $st $uid) + '},"chief":' + (H-Chief $st) + ',"chenghao":' + $chJ + ',"chLevelup":' + $(if ($up) { 'true' } else { 'false' }) + $tail
+          H-Log "useItem title token $uid -> $chId lv=$lv exp=$ex up=$up"
         }
       }
       if ($type -eq 60 -and $json -match '"tid":"IP' -and $json -match '"num"') {
@@ -4060,10 +4184,19 @@ $script:handler = {
             H-Log "soulstone activate oid=$oid refused (bad index $i2)"
           } else {
             $a9 = $at9[$pos]
+            # only an EXCLUSIVE attribute (cfg row carries a condition such as ID1319) is ever
+            # inactive; plain stats are usable right away and must not offer the fairy option
+            $rr9 = H-StoneRow (H-StoneSub $s.tid) ([string]$a9.t)
+            $need9 = 0
+            if ($rr9 -and $rr9.PSObject.Properties.Name -contains 'condition' -and $rr9.condition) { $need9 = 1 }
             $act9 = $true
             if ($a9.PSObject.Properties.Name -contains 'a') { $act9 = ([int]$a9.a -ne 0) }
-            if ($act9) {
-              $resp = '{"success":true,"isActivated":true,"soulStone":' + (H-StoneJ $s) + $tail
+            if (-not $need9) {
+              $act9 = $true
+              $resp = '{"success":true,"isActivated":true,"needFairy":false,"soulStone":' + (H-StoneJ $s) + $tail
+              H-Log "soulstone activate oid=$oid i=$i2 skipped (not an exclusive attribute)"
+            } elseif ($act9) {
+              $resp = '{"success":true,"isActivated":true,"needFairy":false,"soulStone":' + (H-StoneJ $s) + $tail
               H-Log "soulstone activate oid=$oid i=$i2 (already active)"
             } elseif ((H-BagGet $st.items 'ID1319') -le 0) {
               $resp = '{"success":false,"itemNotEnough":true' + $tail
@@ -4074,7 +4207,11 @@ $script:handler = {
               H-Save $st
               $extra9 = ''
               if ($s.hid) { $hj9 = H-HeroAny $st $s.hid; if ($hj9) { $extra9 = ',"hero":' + $hj9 + ',"heroes":[' + $hj9 + ']' } }
-              $itJ9 = '{"tid":"ID1319","count":' + (H-BagGet $st.items 'ID1319') + '}'
+              # the fairy is really consumed (it used to be reported but never taken)
+              $left9 = (H-BagGet $st.items 'ID1319') - 1
+              H-BagSet $st.items 'ID1319' $left9
+              H-Save $st
+              $itJ9 = '{"tid":"ID1319","count":' + $left9 + '}'
               $resp = '{"success":true,"isActivated":false,"soulStone":' + (H-StoneJ $s) + $extra9 + ',"item":' + $itJ9 + ',"itemTid":"ID1319"' + $tail
               H-Log "soulstone activate oid=$oid i=$i2 ok"
             }
@@ -4089,9 +4226,16 @@ $script:handler = {
             for ($i = 0; $i -lt $at.Count; $i++) {
               # freshly re-rolled attributes come out inactive about one time in three; ID1319 activates them
               $oldA = 1; if ($at[$i] -and ($at[$i].PSObject.Properties.Name -contains 'a')) { $oldA = [int]$at[$i].a }
-              if ($itemId -eq 'ID1315' -and $i -lt 4) { $at[$i] = H-StoneRoll $sub $null; if ($rng.Next(100) -lt 35) { $at[$i] | Add-Member -NotePropertyName a -NotePropertyValue 0 -Force } }
-              elseif ($itemId -eq 'ID1316' -and $i -ge 4) { $at[$i] = H-StoneRoll $sub $null; if ($rng.Next(100) -lt 35) { $at[$i] | Add-Member -NotePropertyName a -NotePropertyValue 0 -Force } }
-              elseif ($itemId -eq 'ID1317') { $at[$i] = H-StoneRoll $sub $at[$i].t; if ($oldA -eq 0) { $at[$i] | Add-Member -NotePropertyName a -NotePropertyValue 0 -Force } }
+              if ($itemId -eq 'ID1315' -and $i -lt 4) { $at[$i] = H-StoneRoll $sub $null }
+              elseif ($itemId -eq 'ID1316' -and $i -ge 4) { $at[$i] = H-StoneRoll $sub $null }
+              elseif ($itemId -eq 'ID1317') { $at[$i] = H-StoneRoll $sub $at[$i].t }
+              # Only exclusive attributes (the ones with a condition such as ID1319) come out
+              # inactive and wait for the soul-stone fairy. Normal stats are usable immediately.
+              if ($at[$i] -and ($at[$i].PSObject.Properties.Name -contains 'c') -and [int]$at[$i].c -eq 1) {
+                $at[$i] | Add-Member -NotePropertyName a -NotePropertyValue 0 -Force
+              } else {
+                $at[$i] | Add-Member -NotePropertyName a -NotePropertyValue 1 -Force
+              }
             }
             $s.at = $at
             $left = (H-BagGet $st.items $itemId) - 1
@@ -4535,12 +4679,26 @@ $script:handler = {
           $resp = '{"success":false,"reason":"str_floating_43"' + $tail
           H-Log "heroine wear $eid on $hid slot $idx refused"
         } else {
-          foreach ($e in @($st.xneq)) { if ($e -and [string]$e.hid -eq $hid -and (H-Has $e 'slot') -and [int]$e.slot -eq $idx) { $e.hid = ''; $e.slot = -1 } }
+          # a piece already in that slot must be taken off, and the client only learns about it from
+          # "oldEquip" (cl_src.lua 176255 updateHeroineEquip) - without it the inventory kept showing
+          # the replaced piece as still worn
+          $old = $null
+          foreach ($e in @($st.xneq)) {
+            if (-not $e) { continue }
+            if ([string]$e.id -eq [string]$the.id) { continue }
+            if ([string]$e.hid -eq $hid -and (H-Has $e 'slot') -and [int]$e.slot -eq $idx) { $old = $e }
+          }
+          if ($old) {
+            $old | Add-Member -NotePropertyName hid -NotePropertyValue '' -Force
+            $old | Add-Member -NotePropertyName slot -NotePropertyValue -1 -Force
+          }
           $the | Add-Member -NotePropertyName hid -NotePropertyValue $hid -Force
           $the | Add-Member -NotePropertyName slot -NotePropertyValue $idx -Force
           H-Save $st
-          $resp = '{"success":true,"equip":' + (H-XeJ $the) + ',"heroine":' + (H-HeroineJ $st $hid) + $tail
-          H-Log "heroine wear $eid -> $hid slot $idx"
+          $oe = ''
+          if ($old) { $oe = ',"oldEquip":' + (H-XeJ $old) }
+          $resp = '{"success":true,"equip":' + (H-XeJ $the) + $oe + ',"heroine":' + (H-HeroineJ $st $hid) + $tail
+          H-Log ("heroine wear $eid -> $hid slot $idx" + $(if ($old) { " (took off " + [string]$old.tid + ")" } else { '' }))
         }
       }
       if ($type -eq 320 -and $json -match '"index"') {
@@ -4584,7 +4742,15 @@ $script:handler = {
         } else {
           $it = [string]$ws.item; $per = [int]$ws.num; $gain = [int64]$ws.exp
           $need = $per * $tn
-          if ($it -and (H-BagGet $st.items $it) -lt $need) {
+          # daily limit per action: ways.times (talk 2 / care 1 / gift 0 = unlimited). The panel shows
+          # times - levelUpCounter[way], so both the counter and the enforcement live here.
+          $luc = H-XnLuc $st $hid
+          $lim = 0; if (H-Has $ws 'times') { $lim = [int]$ws.times }
+          $usedW = 0; if (H-Has $luc $way) { $usedW = [int]$luc.$way }
+          if ($lim -gt 0 -and ($usedW + $tn) -gt $lim) {
+            $resp = '{"success":false,"reason":"str_heroine_way_use_up"' + $tail
+            H-Log "heroine levelup $hid $way refused: daily limit $lim (used $usedW + $tn)"
+          } elseif ($it -and (H-BagGet $st.items $it) -lt $need) {
             $resp = '{"success":false,"reason":"str_item_not_enough"' + $tail
             H-Log "heroine levelup $hid $way refused: need $it x$need have $(H-BagGet $st.items $it)"
           } else {
@@ -4602,9 +4768,13 @@ $script:handler = {
             while ($newLv -lt $arr.Count -and $rem -ge [int64]$arr[$newLv]) { $rem = $rem - [int64]$arr[$newLv]; $newLv++ }
             $own | Add-Member -NotePropertyName level -NotePropertyValue $newLv -Force
             $own | Add-Member -NotePropertyName exp -NotePropertyValue ([int64]$rem) -Force
+            $luc | Add-Member -NotePropertyName $way -NotePropertyValue ($usedW + $tn) -Force
             H-Save $st
             $ui = @(); if ($it) { $ui += ('{"tid":"' + $it + '","count":' + (H-BagGet $st.items $it) + '}') }
-            $resp = '{"success":true,"heroine":' + (H-HeroineJ $st $hid) + ',"usedItems":[' + ($ui -join ',') + ']' + $tail
+            # the client's rpcHeroineLevelUp callback subtracts A0_4.items (id + num) from the bag and
+            # only then refreshes; "usedItems" stays for the older display path
+            $ij = @(); if ($it) { $ij += ('{"id":"' + $it + '","num":' + $need + '}') }
+            $resp = '{"success":true,"heroine":' + (H-HeroineJ $st $hid) + ',"items":[' + ($ij -join ',') + '],"usedItems":[' + ($ui -join ',') + ']' + $tail
             H-Log "heroine levelup $hid $way x$tn -> lv $oldLv=>$newLv exp=$($own.exp)"
           }
         }
@@ -6042,15 +6212,21 @@ $script:handler = {
         try {
           foreach ($line in [System.IO.File]::ReadLines((Join-Path $rootDir 'decomp\cfg\koujue.txt'))) {
             $ti = $line.IndexOf("`t"); if ($ti -le 0) { continue }
-            $k = $line.Substring(0, $ti); if ($k -match '^kj') { $ids += $k }
+            $k = $line.Substring(0, $ti); if ($k -match '^koujue\d') { $ids += $k }
           }
         } catch {}
         $newKid = $kid
         if ($ids.Count -gt 0) { $newKid = [string]$ids[$rng.Next($ids.Count)] }
-        H-BagSet $st.koujues $kid ((H-BagGet $st.koujues $kid) - 1)
-        H-BagSet $st.koujues $newKid ((H-BagGet $st.koujues $newKid) + 1)
+        # the bag is keyed by TID: using the instance id here used to create phantom rows like
+        # "koujue015#4", which have no cfg row and crashed the client when it looked them up
+        $oldTid = ($kid -split '#')[0]
+        $newTid = ($newKid -split '#')[0]
+        H-BagSet $st.koujues $oldTid ([Math]::Max(0, (H-BagGet $st.koujues $oldTid) - 1))
+        H-BagSet $st.koujues $newTid ((H-BagGet $st.koujues $newTid) + 1)
         H-Save $st
-        $resp = '{"success":true,"koujue":' + (H-KoujueJ $newKid) + ',"items":{' + (H-ItemRef $st $newKid) + '},"hero":' + (H-HeroAny $st ([string]$st.hero)) + ',"chief":' + (H-Chief $st) + $tail
+        # NO "items" here: the client feeds it straight to updateItem, and a koujue is not an item
+        # (its bag count is always 0), so the entry came out as null and updateItem crashed on md.items[nil]
+        $resp = '{"success":true,"koujue":' + (H-KoujueJ $newKid) + ',"hero":' + (H-HeroAny $st ([string]$st.hero)) + ',"chief":' + (H-Chief $st) + $tail
         H-Log "koujue cast $kid -> $newKid"
       }
       if ($type -eq 337 -or $type -eq 81) {
