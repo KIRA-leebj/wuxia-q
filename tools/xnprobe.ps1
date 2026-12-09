@@ -1,4 +1,4 @@
-param([string]$HostName = "127.0.0.1", [int]$Port = 8081, [int]$Zone = 8, [string]$Dump = "", [string]$Tp = "", [string]$Lv = "", [string]$Syn = "", [string]$Friend = "")
+param([string]$HostName = "127.0.0.1", [int]$Port = 8081, [int]$Zone = 8, [string]$Dump = "", [string]$Tp = "", [string]$Lv = "", [string]$Syn = "", [string]$Friend = "", [string]$Wear = "", [string]$UpTest = "")
 # Protocol probe: log in as one zone, ask for the whole game-data reply (51 rpcGetGameData) and
 # check the heroine / miji fields the heroine pages and the bu-zhen (deploy) screen read.
 # Pure ASCII on purpose (the server script must stay 0 non-ASCII bytes; this tool follows the rule).
@@ -142,5 +142,24 @@ if ($Friend) {
   Send 357 @{ hid = $parts[0]; tid = $parts[1]; num = [int]$parts[2] } | Out-Null
   $r9 = Recv
   "357 reply type=$($r9.type): " + $r9.json.Substring(0, [Math]::Min(360, $r9.json.Length))
+}
+if ($Wear) {
+  $w = $Wear.Split(',')
+  Send 319 @{ hid = $w[0]; eid = $w[1]; index = [int]$w[2] } | Out-Null
+  $rw = Recv
+  "319 reply: " + $rw.json.Substring(0, [Math]::Min(420, $rw.json.Length))
+}
+if ($UpTest) {
+  $upParts = $UpTest.Split(',')
+  for ($k = 1; $k -le 3; $k++) {
+    Send 321 @{ hid = $upParts[0]; way = $upParts[1]; times = [int]$upParts[2]; clientTime = 0 } | Out-Null
+    $rl = Recv
+    "321 try ${k}: " + $rl.json.Substring(0, [Math]::Min(150, $rl.json.Length))
+  }
+  Send 51 @{} | Out-Null
+  $r51 = Recv
+  $m51 = $r51.json | ConvertFrom-Json
+  $hObj = $m51.heroines.PSObject.Properties[$upParts[0]].Value
+  "levelUpCounter = " + ($hObj.levelUpCounter | ConvertTo-Json -Compress) + " level=" + $hObj.level + " exp=" + $hObj.exp
 }
 $c.Close()

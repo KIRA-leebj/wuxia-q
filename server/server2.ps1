@@ -707,6 +707,37 @@ $script:handler = {
       }
     }
     # skill "jinjie": the tp benefit and the free attribute of the innate skill and of the worn skills
+    # equipped koujue (mi jue): the three slots of this hero, each one giving its cfg attr at the
+    # level stored in the save's kjl map. "percent" rows scale the hero stat, "value" rows add flat;
+    # hard / random are decimal probabilities, so they are always flat.
+    $script:srcLbl = 'koujue'
+    $kjsArr = @()
+    if ($st -and (H-Has $st 'kjs')) {
+      # the koujue worn by THIS hero: find its deploy slot, then the koujue assigned to that slot
+      $dsl = @(H-Slots $st)
+      for ($di = 0; $di -lt 7 -and $di -lt $dsl.Count; $di++) {
+        if ($dsl[$di] -and ([string]$dsl[$di] -eq [string]$tid)) { $kjsArr = @($st.kjs); break }
+      }
+      if ($kjsArr.Count -gt 0) {
+        $dj = @($dsl); $kjsArr = @($kjsArr[$dj.IndexOf([string]$tid)])
+      }
+    }
+    if ($kjsArr.Count -gt 0) {
+      foreach ($kid in $kjsArr) {
+        if (-not $kid) { continue }
+        $ktid = ([string]$kid -split '#')[0]
+        if ($ktid -notmatch '^koujue\d') { continue }
+        $kc = H-CfgRow 'koujue' $ktid
+        if (-not $kc -or -not $kc.attr -or -not $kc.levels) { continue }
+        $kv = 1
+        if ((H-Has $st 'kjl') -and (H-Has $st.kjl $ktid)) { $kv = [Math]::Max(1, [int]$st.kjl.$ktid) }
+        $kval = H-KoujueVal $ktid $kid
+        if ($kval -le 0) { continue }
+        $kattr = [string]$kc.attr
+        $kratio = ([string]$kc.type -eq 'percent') -and ($kattr -ne 'hard') -and ($kattr -ne 'random')
+        H-AddAttr $flat $ratio $kattr $kval $kratio
+      }
+    }
     $script:srcLbl = 'skilltp'
     $skl = @()
     $itid = H-InnateTid $tid
@@ -1180,8 +1211,17 @@ $script:handler = {
   # koujueSlots for one hero: the client keeps md.koujueSlots as slot -> kid and paints the three
   # cells straight from it, so the login payload has to carry what the save holds (it used to
   # send [] and every equipped koujue looked lost after a restart).
+  # koujueSlots is indexed by DEPLOY SLOT (1..7 in the client's view, 0..6 in the save): every hero on
+  # the field wears one koujue, not three. The client's equip request sends index = cell - 1.
   function H-KoujueSlotsJ($st, $hid) {
-    $arr = @($null, $null, $null)
+    $arr = @($null, $null, $null, $null, $null, $null, $null)
+    if ($st -and (H-Has $st 'kjs')) {
+      $v = @($st.kjs)
+      for ($i = 0; $i -lt 7 -and $i -lt $v.Count; $i++) { if ($v[$i]) { $arr[$i] = [string]$v[$i] } }
+      $j = @()
+      foreach ($x in $arr) { if ($x) { $j += ('"' + $x + '"') } else { $j += 'null' } }
+      return '[' + ($j -join ',') + ']'
+    }
     if ($st -and $hid -and (H-Has $st 'ksj')) {
       $k = [string]$hid
       if ($st.ksj.PSObject.Properties.Name -contains $k) {
@@ -1192,6 +1232,28 @@ $script:handler = {
     $j = @()
     foreach ($x in $arr) { if ($x) { $j += ('"' + $x + '"') } else { $j += 'null' } }
     return '[' + ($j -join ',') + ']'
+  }
+  # The client rates a koujue copy from where its value sits inside the level's [min..max] band:
+  #   ratio = (max - value) / (max - min);  <=0.2 is quality 1 (the best), >=0.8 quality 5 (the worst).
+  # Handing out minValue therefore made every copy "worst grade". Roll each copy inside the band
+  # instead, deterministically from its instance id so it stays stable across logins.
+  function H-KoujueVal($tid, $instId) {
+    $c = H-CfgRow 'koujue' $tid
+    if (-not $c -or -not $c.attr -or -not $c.levels) { return 0.0 }
+    $lv = 1
+    if ($script:cur -and (H-Has $script:cur 'kjl') -and (H-Has $script:cur.kjl $tid)) { $lv = [Math]::Max(1, [int]$script:cur.kjl.$tid) }
+    $lvls = @($c.levels)
+    $idx = [Math]::Min($lv - 1, $lvls.Count - 1)
+    if ($idx -lt 0) { return 0.0 }
+    $mn = [double]$lvls[$idx].minValue; $mx = [double]$lvls[$idx].maxValue
+    if ($mx -le $mn) { return $mn }
+    $h = 0
+    foreach ($ch in ([string]$instId).ToCharArray()) { $h = ($h * 31 + [int][char]$ch) % 100003 }
+    # top of the band -> ratio <= 0.15 -> quality 1 (best grade) for every copy
+    $r = 0.85 + (($h % 16) / 100.0)
+    $v = $mn + ($mx - $mn) * $r
+    if ([string]$c.type -eq 'percent') { return [Math]::Round($v, 4) }
+    return [Math]::Round($v)
   }
   function H-KoujueJ($tid, $instId) {
     $tid = ([string]$tid -split '#')[0]
@@ -1209,9 +1271,7 @@ $script:handler = {
     if ($s3 -and (H-Has $s3 'kjl') -and (H-Has $s3.kjl $tid)) { $lv = [Math]::Max(1, [int]$s3.kjl.$tid) }
     $ben = '{}'
     if ($c -and $c.attr -and $c.levels) {
-      $lvls = @($c.levels)
-      $idx = [Math]::Min($lv - 1, $lvls.Count - 1)
-      if ($idx -ge 0) { $ben = '{"' + $c.attr + '":' + [double]$lvls[$idx].minValue + '}' }
+      $ben = '{"' + [string]$c.attr + '":' + (H-KoujueVal $tid $instId) + '}'
     }
     return '{"id":"' + $instId + '","tid":"' + $tid + '","level":' + $lv + ',"benefit":' + $ben + '}'
   }
@@ -1499,9 +1559,11 @@ $script:handler = {
         if (-not $out.ContainsKey($pos)) { $out[$pos] = @{} }
         $av = [double]$q.basePropVal + ([double]$q.incPropVal * ($lv - 1))
         $k = [string]$q.attrName
-        $isR = ([string]$q.attrType -ne 'value')
+        # "percentage" is a MULTIPLIER only for the main five; hr/dr/chr/crr/cm and the special
+        # attrs are already percentages, so their percentage props are plain adds (jin gang
+        # +0.25% arrives as attrType=percentage attrVal=0.0025 and must land on "hard", not "r_hard").
         $kk = $k
-        if ($isR) { $kk = 'r_' + $k }
+        if (([string]$q.attrType -ne 'value') -and ($k -eq 'hp' -or $k -eq 'ap' -or $k -eq 'mp' -or $k -eq 'dex' -or $k -eq 'dp')) { $kk = 'r_' + $k }
         $out[$pos][$kk] = [double]$out[$pos][$kk] + $av
       }
     }
@@ -6123,21 +6185,16 @@ $script:handler = {
           $kid = ''
         }
         if ($kid) {
-        # ksj: hero tid -> array of koujue tids per slot
-        $ksj = @{}
-        if (H-Has $st 'ksj') { foreach ($p in $st.ksj.PSObject.Properties) { $ksj[[string]$p.Name] = @($p.Value) } }
-        if (-not $ksj.ContainsKey($hid)) { $ksj[$hid] = @($null, $null, $null) }
-        $arr = @($ksj[$hid]); while ($arr.Count -lt 3) { $arr += $null }
-        if ($slot -lt 0 -or $slot -gt 2) { $slot = 0 }
+        # the seven deploy slots, each wearing one koujue
+        $arr = @($null, $null, $null, $null, $null, $null, $null)
+        if (H-Has $st 'kjs') { $v = @($st.kjs); for ($i = 0; $i -lt 7 -and $i -lt $v.Count; $i++) { $arr[$i] = $v[$i] } }
+        if ($slot -lt 0 -or $slot -gt 6) { $slot = 0 }
         $arr[$slot] = $kid
-        $ksj[$hid] = $arr
-        $obj = [pscustomobject]@{}
-        foreach ($k in $ksj.Keys) { $obj | Add-Member -NotePropertyName $k -NotePropertyValue $ksj[$k] -Force }
-        H-Prop $st 'ksj' $obj
+        H-Prop $st 'kjs' $arr
         H-Save $st
         $slJ = @(); foreach ($x in $arr) { if ($x) { $slJ += ('"' + [string]$x + '"') } else { $slJ += 'null' } }
         $resp = '{"success":true,"hero":' + (H-HeroAny $st $hid) + ',"koujueSlots":[' + ($slJ -join ',') + '],"koujue":' + (H-KoujueJ $kid) + $tail
-        H-Log "koujue set hid=$hid slot=$slot kid=$kid"
+        H-Log "koujue set slot=$slot kid=$kid"
         }
       }
       if ($type -eq 197) {
@@ -6149,19 +6206,12 @@ $script:handler = {
         if (-not $hid) { $hid = [string]$st.hero }
         $slot = 0; if (H-Has $rq 'slot') { $slot = [int]$rq.slot } elseif (H-Has $rq 'index') { $slot = [int]$rq.index }
         $removed = ''
-        $ksj = @{}
-        if (H-Has $st 'ksj') { foreach ($p in $st.ksj.PSObject.Properties) { $ksj[[string]$p.Name] = @($p.Value) } }
-        if ($ksj.ContainsKey($hid)) {
-          $arr = @($ksj[$hid]); while ($arr.Count -lt 3) { $arr += $null }
-          if ($slot -ge 0 -and $slot -le 2) { $removed = [string]$arr[$slot]; $arr[$slot] = $null }
-          $ksj[$hid] = $arr
-          $obj = [pscustomobject]@{}
-          foreach ($k in $ksj.Keys) { $obj | Add-Member -NotePropertyName $k -NotePropertyValue $ksj[$k] -Force }
-          H-Prop $st 'ksj' $obj
-        }
+        $arr = @($null, $null, $null, $null, $null, $null, $null)
+        if (H-Has $st 'kjs') { $v = @($st.kjs); for ($i = 0; $i -lt 7 -and $i -lt $v.Count; $i++) { $arr[$i] = $v[$i] } }
+        if ($slot -ge 0 -and $slot -le 6) { $removed = [string]$arr[$slot]; $arr[$slot] = $null }
+        H-Prop $st 'kjs' $arr
         H-Save $st
-        $slJ = @(); $arr2 = @($ksj[$hid]); foreach ($x in $arr2) { if ($x -and $x -ne '') { $slJ += ('"' + [string]$x + '"') } else { $slJ += 'null' } }
-        if ($slJ.Count -eq 0) { $slJ = @('null', 'null', 'null') }
+        $slJ = @(); foreach ($x in $arr) { if ($x -and $x -ne '') { $slJ += ('"' + [string]$x + '"') } else { $slJ += 'null' } }
         $rj = '""'; if ($removed) { $rj = '"' + $removed + '"' }
         $resp = '{"success":true,"removedKid":' + $rj + ',"hero":' + (H-HeroAny $st $hid) + ',"koujueSlots":[' + ($slJ -join ',') + '],"eventsRecord":{},"chief":' + (H-Chief $st) + $tail
         H-Log "koujue remove hid=$hid slot=$slot removed=$removed"
