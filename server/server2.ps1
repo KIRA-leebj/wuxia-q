@@ -1487,12 +1487,10 @@ $script:handler = {
     return $lv
   }
   # title tokens (chenghao "pai" items): item tid -> the title it feeds plus the exp it gives.
-  # Matching is done on the STRING KEY, not the localized text: chenghao.txt names the title
-  # "str_TB001_name" and the token item is named "str_ID026_name"; their texts happen to be
-  # "<title>\u724c" but reading strings.json is not an option (that file has duplicate keys and
-  # ConvertFrom-Json refuses it). Instead we resolve the pair through the ONE place that maps a
-  # title to its token: the item's own name key shares the title's name key with a suffix, so we
-  # build the map from the zh text only when available and fall back to the explicit table below.
+  # The pairing comes from an explicit table: cfg strings live in strings.json, which contains
+  # duplicate keys differing only in case (str_lb001_desc / str_LB001_desc) and therefore cannot be
+  # read with ConvertFrom-Json. The table was derived once by matching "<title name> + pai char" against the
+  # chenghao rows; exp is the item's own cfg effect (2 / 4 depending on the title).
   function H-ChenghaoTokenMap() {
     if ($script:chTokMap) { return $script:chTokMap }
     $m = @{}
@@ -1661,7 +1659,7 @@ $script:handler = {
     $luc = $null; if ($o) { $luc = H-XnLuc $st $tid }
     $lct = 0; $lcc = 0; $lcg = 0
     if ($luc) { $lct = [int]$luc.talk; $lcc = [int]$luc.care; $lcg = [int]$luc.gift }
-    return '{"tid":"' + $tid + '","level":' + $lv + ',"tpLevel":' + $tp + ',"exp":' + $ex + ',"charm":' + $ch + ',"friendLevel":' + $fl + ',"friendExp":' + $fe + ',"value":' + [int][Math]::Round($val) + ',"benefit":' + $bj + ',"friendship_benefit":' + (H-XnFriendBenefitJ $tid $fl) + ',"suit_benefit":' + (H-XnSuitBenefitJ $st $tid) + ',"bonusType":"' + $bt + '","bonusType2":"' + $bt2 + '","bonus":' + $bn + ',"bonus2":' + $bn2 + ',"bonusTp":[' + ($btpP -join ',') + '],"bonusTp2":[' + ($btp2P -join ',') + '],"levelUpCounter":{"talk":' + $lct + ',"care":' + $lcc + ',"gift":' + $lcg + '},"equips":' + (H-XeSlotsJ $st $tid) + ',"equipShards":{},"shards":{},"friendship_items_limit":{},"states":[],"levelUpCounter":{"talk":0,"care":0,"gift":0}}'
+    return '{"tid":"' + $tid + '","level":' + $lv + ',"tpLevel":' + $tp + ',"exp":' + $ex + ',"charm":' + $ch + ',"friendLevel":' + $fl + ',"friendExp":' + $fe + ',"value":' + [int][Math]::Round($val) + ',"benefit":' + $bj + ',"friendship_benefit":' + (H-XnFriendBenefitJ $tid $fl) + ',"suit_benefit":' + (H-XnSuitBenefitJ $st $tid) + ',"bonusType":"' + $bt + '","bonusType2":"' + $bt2 + '","bonus":' + $bn + ',"bonus2":' + $bn2 + ',"bonusTp":[' + ($btpP -join ',') + '],"bonusTp2":[' + ($btp2P -join ',') + '],"levelUpCounter":{"talk":' + $lct + ',"care":' + $lcc + ',"gift":' + $lcg + '},"equips":' + (H-XeSlotsJ $st $tid) + ',"equipShards":{},"shards":{},"friendship_items_limit":{},"states":[]}'
   }
   # ---- heroine equip suits ---------------------------------------------------------------
   # cfg.heroineEquipSuits: 11 rows {part_ids:[3 equip tids], bonus:[{type, value}]}. Wearing all
