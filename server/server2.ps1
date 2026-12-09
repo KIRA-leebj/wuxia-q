@@ -89,6 +89,8 @@ $script:handler = {
   foreach ($pt in @('ID1315', 'ID1316', 'ID1317', 'ID1319')) { $script:pinItems[$pt] = 999 }
   # zhulian (forge-link) stones and the pass/rebirth tokens that go with them
   foreach ($pt in @('ID075', 'ID076', 'ID077', 'ID775', 'ID795', 'ID181')) { $script:pinItems[$pt] = 999 }
+  # link-name stone and the quench (equip transfer / reshape) stones
+  foreach ($pt in @('ID038', 'ID068', 'ID078', 'ID773', 'ID774')) { $script:pinItems[$pt] = 999 }
   # training ground: 3 random exercises (cfg xiulian.items, weighted by refresh_weight) + done flags
   function H-XiulianRoll($st) {
     $items = H-CfgRow 'xiulian' 'items'
