@@ -2238,6 +2238,18 @@ $script:handler = {
     $script:kxM = @{}; $script:jyM = @{}
     $u1 = @($bt | Where-Object { $_.side -eq 1 -and ($_.PSObject.Properties.Name -contains 'kx') }) | Select-Object -First 1
     if ($u1) { if ($u1.kx) { $script:kxM = $u1.kx }; if ($u1.jy) { $script:jyM = $u1.jy } }
+    # Heroine suit damage bonuses (cfg.heroineAttrs group "suit"): juexue boosts our SKILL damage
+    # and yuanwu boosts our NORMAL attack damage, both as a percentage. They come from the three
+    # worn pieces matching heroineEquipSuits.part_ids of the active heroine (TZ009 = 0.18 for AH022).
+    $ywMul = 1.0; $jxMul = 1.0
+    if ($script:cur -and (H-Has $script:cur 'curXn') -and $script:cur.curXn) {
+      try {
+        $so = (H-XnSuitBenefitJ $script:cur ([string]$script:cur.curXn)) | ConvertFrom-Json
+        if ($so -and ($so.PSObject.Properties.Name -contains 'yuanwu')) { $ywMul = 1.0 + [double]$so.yuanwu }
+        if ($so -and ($so.PSObject.Properties.Name -contains 'juexue')) { $jxMul = 1.0 + [double]$so.juexue }
+      } catch {}
+    }
+    if ($ywMul -ne 1.0 -or $jxMul -ne 1.0) { H-Log ("heroine suit: yuanwu x" + $ywMul + " juexue x" + $jxMul) }
     foreach ($u in $bt) { $hpNow["$($u.side):$($u.slot)"] = $u.hp }
     $roundsJ = @()
     for ($r = 1; $r -le 12; $r++) {
@@ -2360,6 +2372,8 @@ $script:handler = {
             # normal attack: attack power minus the target defence
             $dmg = $a.ap * (0.9 + 0.2 * $rng.NextDouble()) - $t2.dp * 0.5
             if ($dmg -lt ($a.ap * 0.15)) { $dmg = $a.ap * 0.15 }
+            # heroine suit yuanwu: our normal attacks hit harder
+            if ([int]$a.side -eq 1 -and $ywMul -ne 1.0) { $dmg = $dmg * $ywMul }
           } else {
             # skill: weighted ap/mp/dex mix taken from the skill ratios (sum = 10), scaled by power
             # and by the all-skill damage bonus. Internal energy (mp) itself is NOT a mitigation
@@ -2367,6 +2381,8 @@ $script:handler = {
             $wAtk = ($a.ap * [double]$skUse.rap + $a.mp * [double]$skUse.rmp + $a.dex * [double]$skUse.rdex) / 10.0
             $dmg = $wAtk * ([double]$skUse.power / 100.0) * (1.0 + ([double]$a.sap / 100.0)) * (0.9 + 0.2 * $rng.NextDouble())
             if ($dmg -lt ($wAtk * 0.1)) { $dmg = $wAtk * 0.1 }
+            # heroine suit juexue: our skills hit harder
+            if ([int]$a.side -eq 1 -and $jxMul -ne 1.0) { $dmg = $dmg * $jxMul }
             $hjv = [double]$t2.houjia
             if ($hjv -gt 0) { $dmg = $dmg * (1.0 - [Math]::Min(0.8, $hjv / 10000.0)) }
             if (-not $isPrim) {
@@ -4593,12 +4609,40 @@ $script:handler = {
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
         $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
-        $hid = [string]$rq.hid; $idx = [int]$rq.index; $item = [string]$rq.itemId
-        # newJingluo selects the special page: separate bag, separate cfg table
-        $isB = $false; if ($rq -and (H-Has $rq 'newJingluo') -and $rq.newJingluo) { $isB = $true }
+        $hid = [string]$rq.hid
+        # Real payload (captured from the live client):
+        #   {"hid":"HA344","newJingluo":true,"clientTime":..,"index":1,"itemId":"ID004"}
+        # newJingluo is the "special acupoints" page flag, index is the 1-based slot and itemId is
+        # the pill (ID004 xisuidan / ID081 tongxinwan). The bag and cfg table follow newJingluo;
+        # before this the flag was ignored, so washing on the special page silently re-rolled an
+        # ORDINARY acupoint and the special one never changed.
+        $item = [string]$rq.itemId
+        if ($item -notmatch '^ID\d+$') { $item = 'ID004' }
+        $idx = 0
+        $rawIdx = [string]$rq.index
+        $isB = $false
+        if ($rq -and (H-Has $rq 'newJingluo')) {
+          $nv = $rq.newJingluo
+          if ($nv -is [bool]) { $isB = $nv }
+          elseif ([string]$nv -eq 'true' -or [string]$nv -eq 'True') { $isB = $true }
+          elseif ([string]$nv -match '^ID\d+$') { $item = [string]$nv }
+        }
+        $jid = ''
+        if ($rawIdx -match '^[Jj][A-Za-z]\d+$') { $jid = $rawIdx.ToUpper() }
+        else { [void][int]::TryParse($rawIdx, [ref]$idx) }
         $rBag = 'jl'; $rCfg = $jlCfg
         if ($isB) { $rBag = 'jlb'; $rCfg = $jlBiguanCfg }
         $arr = @(H-BagObj $st $rBag $hid | Where-Object { $_ })
+        # the social view sends the acupoint tid instead of a slot number; resolve it either way
+        if ($jid) {
+          $idx = 0
+          for ($q = 0; $q -lt $arr.Count; $q++) { if ([string]$arr[$q].tid -eq $jid) { $idx = $q + 1; break } }
+          if ($idx -eq 0) {
+            $rBag = 'jlb'; $rCfg = $jlBiguanCfg
+            $arr = @(H-BagObj $st $rBag $hid | Where-Object { $_ })
+            for ($q = 0; $q -lt $arr.Count; $q++) { if ([string]$arr[$q].tid -eq $jid) { $idx = $q + 1; break } }
+          }
+        }
         if ($idx -lt 1 -or $idx -gt $arr.Count) {
           $resp = '{"success":false' + $tail
           H-Log "jingluo reset hid=$hid index=$idx refused (have $($arr.Count))"

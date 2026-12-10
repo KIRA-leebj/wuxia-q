@@ -1,4 +1,4 @@
-param([int]$Seed = 12345, [int]$Rounds = 3)
+param([int]$Seed = 12345, [int]$Rounds = 3, [string]$Suit = "", [switch]$Skill)
 # Combat unit test: extract H-StatPct .. H-SimBattle out of server/server2.ps1, run it on a synthetic
 # unit list and report which action kinds the rounds contain. Pure ASCII (same rule as the server).
 # Usage: tools\simbattle_test.ps1 [-Seed 1] [-Rounds 3]
@@ -46,6 +46,13 @@ $tmp = Join-Path $env:TEMP ('simbattle_' + [guid]::NewGuid().ToString('N') + '.p
 function H-Log($m) { }
 $script:simWin = 1
 $script:simNeili = ''
+# the heroine-suit block asks the real server for the active heroine's suit bonuses; here the answer
+# is fixed by -Suit so the same seed can be replayed with and without the suit.
+$script:cur = [pscustomobject]@{ curXn = 'AH022' }
+$SuitedJson = '{}'
+if ($Suit) { $SuitedJson = '{' + $Suit + '}' }
+function H-XnSuitBenefitJ($st, $hid) { return $SuitedJson }
+function H-Has($o, $name) { return ($o -and ($o.PSObject.Properties.Name -contains $name) -and ($null -ne $o.$name)) }
 $rng = New-Object System.Random $Seed
 . $tmp
 Remove-Item $tmp -Force
@@ -68,6 +75,10 @@ $bt += (New-Unit 1 2 900000 2000 200 90 0)
 $bt += (New-Unit 2 1 900000 3000 200 100 4000)   # theirs: front -> can counter
 $bt += (New-Unit 2 4 900000 2000 200 80 0)
 
+if ($Skill) {
+  # force our units to always release a single-target skill so the juexue multiplier is exercised
+  foreach ($u in @($bt | Where-Object { $_.side -eq 1 })) { $u.skl = @([pscustomobject]@{ tid = 'SA001'; w = 100; range = 'single'; power = 100; rap = 10.0; rmp = 0.0; rdex = 0.0 }) }
+}
 $roundsJ = H-SimBattle $bt
 $kinds = @{}
 $combo = 0; $counter = 0; $prevKey = ''
@@ -85,6 +96,8 @@ Write-Output ("rounds length chars: " + $roundsJ.Length)
 $open = ([regex]::Matches($roundsJ, '\[')).Count
 $close = ([regex]::Matches($roundsJ, '\]')).Count
 Write-Output ("brackets: open=$open close=$close balanced=" + ($open -eq $close))
+$tot = 0; foreach ($m in [regex]::Matches($roundsJ, '\[\[(\d+),(\d+),')) { $tot += [int]$m.Groups[2].Value }
+Write-Output ("damage total = " + $tot)
 Write-Output ("win=" + $script:simWin)
 Write-Output ("neili tail: " + (H-NeiliTail))
 Write-Output ('rounds head: ' + $roundsJ.Substring(0, [Math]::Min(600, $roundsJ.Length)))
