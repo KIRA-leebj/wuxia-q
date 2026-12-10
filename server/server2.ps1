@@ -105,8 +105,8 @@ $script:handler = {
   # heroine gifts (rouge box / flowers / perfume / incense / rose / tulip), zhuwei drums and
   # banners, and the cold-jade awl
   foreach ($pt in @('ID239', 'ID237', 'ID238', 'ID240', 'ID640', 'ID641', 'ID768', 'ID770', 'ID197', 'ID772')) { $script:pinItems[$pt] = 999 }
-  # zhuwei banner orders: plain (ID083) and advanced (ID769); the premium one is above
-  foreach ($pt in @('ID083', 'ID769')) { $script:pinItems[$pt] = 999 }
+  # zhuwei drums and banner orders: plain / advanced here, premium ones are in the group above
+  foreach ($pt in @('ID020', 'ID767', 'ID083', 'ID769')) { $script:pinItems[$pt] = 999 }
   # skill wash items: ling-shi xian-quan (type + value) and wan-zai han-quan (value only)
   foreach ($pt in @('ID979', 'ID980')) { $script:pinItems[$pt] = 999 }
   # training ground: 3 random exercises (cfg xiulian.items, weighted by refresh_weight) + done flags
@@ -447,6 +447,10 @@ $script:handler = {
   $rootDir = Split-Path (Split-Path $stateFile -Parent) -Parent
   # each dump is read once per connection into a key -> raw json dictionary
   $cfgCache = @{}
+  # Parsed-row memo. ConvertFrom-Json on every H-CfgRow call was the single biggest cost of the
+  # login reply (thousands of calls per gamedata). The parse result depends only on the raw text,
+  # so it is cached. Lives inside the per-connection handler => no cross-runspace sharing.
+  $rowCache = @{}
   $rng = New-Object System.Random
   # zhuwei decoded rows (attributes / sky_attributes / heroes) and its own random source
   $zwCfg = @{}
@@ -470,16 +474,19 @@ $script:handler = {
     return $null
   }
   function H-CfgRow($name, $key) {
+    $ck = [string]$name + "`0" + [string]$key
+    if ($rowCache.ContainsKey($ck)) { return $rowCache[$ck] }
     $r = H-CfgRaw $name $key
     if ($r) {
-      try { return ($r | ConvertFrom-Json) } catch {
+      try { $rr = ($r | ConvertFrom-Json); $rowCache[$ck] = $rr; return $rr } catch {
         # PS 5.1 ConvertFrom-Json rejects empty-string property names; a few cfg rows ship a "" placeholder.
         $s = $r -replace '""\s*:\s*\{[^{}]*\}', ''
         $s = $s -replace '""\s*:\s*(null|true|false|-?[0-9]+(\.[0-9]+)?|"[^"]*")', ''
         $s = $s -replace ',\s*,', ',' -replace '\{\s*,', '{' -replace ',\s*\}', '}'
-        try { return ($s | ConvertFrom-Json) } catch { return $null }
+        try { $rr2 = ($s | ConvertFrom-Json); $rowCache[$ck] = $rr2; return $rr2 } catch { $rowCache[$ck] = $null; return $null }
       }
     }
+    $rowCache[$ck] = $null
     return $null
   }
   # some heroes have an awake cfg row with no yuanfen (no marriageId anywhere): they are unfinished
