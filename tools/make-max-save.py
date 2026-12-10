@@ -201,6 +201,15 @@ def main():
         if nm in pill_zhuyan:
             hero_pills[pill_zhuyan[nm]] = PILL_ZHUYAN
 
+    # ---- titles: every chenghao entry at its top level --------------------------------------
+    # the server caps a title at len(cfg.levelExp) (server2.ps1: "while ($lv -lt $levExp.Count)"),
+    # and the panel scales attrVal by (level - 1), so this is what "title fully maxed" means
+    chenghao = load_cfg("chenghao")
+    ch = {}
+    for tid, c in chenghao.items():
+        n = len(c.get("levelExp") or [])
+        ch[tid] = {"level": n, "exp": 0}
+
     # ---- deployed line-up: the arena model reads slots -------------------------------------
     line_up = ([main_hero] + others)[:7]
 
@@ -257,6 +266,7 @@ def main():
         "fid": f_rows[0]["id"] if f_rows else "",
         "slots": line_up,
         "items": items,
+        "ch": ch,
         "gems": gems,
         "souls": {},
         "parts": {},
@@ -264,8 +274,10 @@ def main():
         # the acupoints and the seclusion track are rolled by the server on first load, so the
         # template only has to say how far the hero got
         "bg": {t: {"stage": 3, "level": 30, "exp": 0, "max": 1} for t in hlv},
-        # arena / ladder: a name is left out so the zone number is appended automatically
-        "shengwang": 10000000,
+        # a brand new character starts with no reputation; appearing in the arena ladder comes from
+        # the save file existing, not from the score. The name is left out so the zone number is
+        # appended automatically.
+        "shengwang": 0,
         "awn": 0,
         "adw": 0,
         "als": 0,
@@ -283,6 +295,7 @@ def main():
     print("  heroines    %d at level %d / tp %d" % (len(xn), hn_max_level, HEROINE_TP))
     print("  hn equips   %d at level %d" % (len(xneq), hn_eq_max))
     print("  formations  %d at level %d" % (len(f_rows), FORMATION_LV))
+    print("  titles      %d at max level" % len(ch))
     print("  line-up     %s" % ",".join(line_up))
     print("  items       %d kinds at %d" % (len(items), ITEM_STOCK))
     print("  hero pills  %d (ning qi x%d, zhu yan x%d)" % (len(hero_pills), PILL_NINGQI, PILL_ZHUYAN))
