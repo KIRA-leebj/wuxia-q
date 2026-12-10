@@ -1,5 +1,4 @@
-param([int]$Zone = 1)
-# call rpcGetArenaList (138) and rpcGetArenaRivals (137?) to check our rank / top10
+param([int]$Zone = 2)
 $key = [Text.Encoding]::ASCII.GetBytes('d30c2c41b808ab97')
 function RC4([byte[]]$data) {
   $S = New-Object int[] 256
@@ -38,13 +37,9 @@ function Recv() {
   $raw = $rest[7..($rest.Length - 1)]
   return [Text.Encoding]::UTF8.GetString((RC4 $raw))
 }
-Send 1121 @{ id = '10001'; token = 'swchk'; zone = $Zone; deviceId = 'swchk'; platform = 'android'; isGuest = $false }
+Send 1121 @{ id = '10001'; token = 'arenachk'; zone = $Zone; deviceId = 'arenachk'; platform = 'android'; isGuest = $false }
 $null = Recv
 Send 138 @{ page = 0 }
-$r = Recv
-$o = $r | ConvertFrom-Json
-'138 arenaRank = ' + $o.arenaRank + ' arena.rank=' + $o.arena.rank + ' arena.score=' + $o.arena.score
-$i = 0
-foreach ($p in @($o.players)) { $i++; if ($i -le 12) { '  #' + $p.rank + ' ' + $p.name + ' score=' + $p.score } }
-'/ME row: ' + (($o.players | Where-Object { $_.id -eq 'ME' }) | ForEach-Object { '#' + $_.rank + ' ' + $_.name })
+$o = (Recv) | ConvertFrom-Json
+foreach ($p in @($o.players)) { '{0} rank={1} id={2} main={3} slots={4}' -f $p.name, $p.arenaRank, $p.id, $p.mainHero, (@($p.slots) -join ',') }
 $st.Close()
