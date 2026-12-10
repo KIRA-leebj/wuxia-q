@@ -296,10 +296,11 @@ $script:handler = {
               if (-not $hn) { continue }
               $curTp = 0; try { if (H-Has $o.ttp $hn) { $curTp = [int]$o.ttp.$hn } } catch {}
               if ($curTp -ne $script:skillTpCap) { H-Prop $o.ttp $hn $script:skillTpCap; $sfx = $true }
-              $tfaNew = H-FreeAttrFor (H-InnateTid ([string]$hn))
+              # same rule as the books: never overwrite a free attribute the player already washed
               $curFa = $null; try { if (H-Has $o.tfa $hn) { $curFa = $o.tfa.$hn } } catch {}
-              if (-not $curFa -or [string]$curFa.type -ne [string]$tfaNew.type -or [int]$curFa.num -ne [int]$tfaNew.num) {
-                H-Prop $o.tfa $hn $tfaNew; $sfx = $true
+              $cty2 = ''; if ($curFa -and $curFa.type) { $cty2 = [string]$curFa.type }
+              if (-not $cty2 -or -not (H-FreeOpen $cty2)) {
+                H-Prop $o.tfa $hn (H-FreeAttrFor (H-InnateTid ([string]$hn))); $sfx = $true
               }
             }
             if ($sfx) { $chg0 = $true }
@@ -315,9 +316,11 @@ $script:handler = {
               if ($gt.Length -ge 2) { $capTp = @{ D = 0; C = 10; B = 30; A = $script:skillTpCap }[$gt.Substring(1, 1)]; if ($null -eq $capTp) { $capTp = $script:skillTpCap } }
               $ctp = 0; if (H-Has $s0 'tp') { $ctp = [int]$s0.tp }
               if ($ctp -ne $capTp) { H-Prop $s0 'tp' $capTp; $kfix = $true }
-              $kfa = H-FreeAttrFor ([string]$s0.tid)
+              # Only seed a free attribute that is MISSING or of a type the wash screen cannot roll.
+              # Overwriting a present one would undo every wash the player just paid an item for.
               $cfa = $null; if (H-Has $s0 'fa') { $cfa = $s0.fa }
-              if (-not $cfa -or [string]$cfa.type -ne [string]$kfa.type -or [int]$cfa.num -ne [int]$kfa.num) { H-Prop $s0 'fa' $kfa; $kfix = $true }
+              $cty = ''; if ($cfa -and $cfa.type) { $cty = [string]$cfa.type }
+              if (-not $cty -or -not (H-FreeOpen $cty)) { H-Prop $s0 'fa' (H-FreeAttrFor ([string]$s0.tid)); $kfix = $true }
             }
             if ($kfix) { $chg0 = $true }
           }
@@ -1596,6 +1599,13 @@ $script:handler = {
   # (hp ap mp dex dp hr dr chr crr cm). Give each skill the type it actually boosts, at the top of
   # that type's range, so a dex skill washes dex and an ap skill washes ap instead of everything
   # defaulting to health.
+  # is this attribute one the wash screen can roll (cfg skillFreeAttr grade 5 open)?
+  function H-FreeOpen($ty) {
+    $row = H-CfgRow 'skillFreeAttr' '5'
+    if (-not $row -or -not $ty) { return $false }
+    if (-not $row.($ty)) { return $false }
+    return [bool]$row.($ty).open
+  }
   function H-FreeAttrFor($stid) {
     $row = H-CfgRow 'skillFreeAttr' '5'
     $at = ''
