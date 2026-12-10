@@ -1,4 +1,4 @@
-param([string]$HostName = "127.0.0.1", [int]$Port = 8081, [int]$Zone = 8, [string]$Dump = "", [string]$Tp = "", [string]$Lv = "", [string]$Syn = "", [string]$Friend = "", [string]$Wear = "", [string]$UpTest = "")
+param([string]$HostName = "127.0.0.1", [int]$Port = 8081, [int]$Zone = 8, [string]$Dump = "", [string]$Tp = "", [string]$Lv = "", [string]$Syn = "", [string]$Friend = "", [string]$Wear = "", [string]$UpTest = "", [string]$SetXn = "")
 # Protocol probe: log in as one zone, ask for the whole game-data reply (51 rpcGetGameData) and
 # check the heroine / miji fields the heroine pages and the bu-zhen (deploy) screen read.
 # Pure ASCII on purpose (the server script must stay 0 non-ASCII bytes; this tool follows the rule).
@@ -74,7 +74,17 @@ $r2 = Recv
 "game data reply type=$($r2.type) len=$($r2.json.Length)"
 if ($Dump) { Set-Content -Path $Dump -Value $r2.json -Encoding UTF8 }
 $md = $null
-try { $md = $r2.json | ConvertFrom-Json; "JSON parse: OK" } catch { "JSON parse: FAILED - $_"; $c.Close(); exit 1 }
+try { $md = $r2.json | ConvertFrom-Json; "JSON parse: OK" } catch { "JSON parse: FAILED - $_"; if ($SetXn) {
+  Send 318 @{ hid = $SetXn; clientTime = 0 } | Out-Null
+  $rx = Recv
+  "318 reply: " + $rx.json.Substring(0, [Math]::Min(90, $rx.json.Length))
+  Send 51 @{} | Out-Null
+  $r52 = Recv
+  $m52 = $r52.json | ConvertFrom-Json
+  $hh = $m52.heroes.HA002
+  "HA002 with curXn=$SetXn : hp=" + $hh.hp + " ap=" + $hh.ap + " (chr=" + $hh.chr + " crr=" + $hh.crr + ")"
+}
+$c.Close(); exit 1 }
 "--- heroine top level ---"
 "currentHeroine present = $($null -ne $md.currentHeroine) value=[$($md.currentHeroine)]"
 $hn = @($md.heroines.PSObject.Properties)
@@ -161,5 +171,15 @@ if ($UpTest) {
   $m51 = $r51.json | ConvertFrom-Json
   $hObj = $m51.heroines.PSObject.Properties[$upParts[0]].Value
   "levelUpCounter = " + ($hObj.levelUpCounter | ConvertTo-Json -Compress) + " level=" + $hObj.level + " exp=" + $hObj.exp
+}
+if ($SetXn) {
+  Send 318 @{ hid = $SetXn; clientTime = 0 } | Out-Null
+  $rx = Recv
+  "318 reply: " + $rx.json.Substring(0, [Math]::Min(90, $rx.json.Length))
+  Send 51 @{} | Out-Null
+  $r52 = Recv
+  $m52 = $r52.json | ConvertFrom-Json
+  $hh = $m52.heroes.HA002
+  "HA002 with curXn=$SetXn : hp=" + $hh.hp + " ap=" + $hh.ap + " (chr=" + $hh.chr + " crr=" + $hh.crr + ")"
 }
 $c.Close()

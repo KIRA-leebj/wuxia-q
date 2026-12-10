@@ -8,14 +8,25 @@ param(
 # -Fresh deletes server\state.json (new save: hero pick again, progress/drops reset).
 $root = Split-Path -Parent $PSScriptRoot
 $adb = "C:\Program Files\Netease\MuMu\nx_main\adb.exe"
-# MuMu adb port: ask mumu-cli for the running instance, fall back to the classic default (16480 was the old machine's).
+# MuMu adb port: ask mumu-cli for the running instances, then pick the one that actually has our game
+# installed (another MuMu VM may be running an unrelated game and would be chosen first), falling
+# back to the classic 16416.
 $dev = "127.0.0.1:16416"
 $mumuCli = "C:\Program Files\Netease\MuMu\nx_main\mumu-cli.exe"
 if (Test-Path $mumuCli) {
   try {
     $mi = (& $mumuCli info --vmindex all 2>$null | Out-String) | ConvertFrom-Json
     $running = @($mi.PSObject.Properties | Where-Object { $_.Value.is_android_started -and $_.Value.adb_port })
-    if ($running.Count -gt 0) { $dev = "127.0.0.1:$($running[0].Value.adb_port)" }
+    $ports = @($running | ForEach-Object { [int]$_.Value.adb_port })
+    if ($ports -contains 16416) { $dev = "127.0.0.1:16416" }
+    elseif ($ports.Count -gt 0) {
+      foreach ($pt in $ports) {
+        $d2 = "127.0.0.1:$pt"
+        $pk = (& $adb -s $d2 shell "pm list packages com.wxqzmhscb.mly" 2>$null) -join ''
+        if ($pk -match 'com\.wxqzmhscb\.mly') { $dev = $d2; break }
+        $dev = $d2
+      }
+    }
   } catch {}
 }
 "device=$dev"
@@ -54,31 +65,33 @@ if ($rev -notmatch 'tcp:80 ') { & $adb -s $dev reverse tcp:80 tcp:8080 | Out-Nul
 if ($NoLogin) { "launched"; exit 0 }
 
 Start-Sleep -Seconds 24
-# MuMu may run the game in a window of its own (a separate display). Taps must name that display,
-# and such a display uses 2560x1440 coordinates instead of the main one's 1280x720.
+# Taps/labels come from the CAPTURED FRAME pixels: on this MuMu the display space equals the
+# 1920x1080 screenshot, so no scaling (the old 1280x720 x2 / 2560x1440 assumption missed every button).
 $script:disp = 0
 $cur = 0
 foreach ($ln in (& $adb -s $dev shell "dumpsys activity activities")) {
   if ($ln -match 'Display #(\d+)') { $cur = [int]$Matches[1] }
   elseif ($ln -match 'topResumedActivity=.*com\.wxqzmhscb\.mly') { $script:disp = $cur; break }
 }
-$script:scale = 1; if ($script:disp -ne 0) { $script:scale = 2 }
-# A plain "input tap" is too short for some buttons (stage list, fight button): press and hold 120 ms instead.
-function Tap-Game([int]$x, [int]$y) { $px = $x * $script:scale; $py = $y * $script:scale; & $adb -s $dev shell "input -d $($script:disp) swipe $px $py $px $py 120" }
-"game display=$($script:disp) scale=$($script:scale)"
+function Tap-Game([int]$x, [int]$y) {
+  if ($script:disp -ne 0) { & $adb -s $dev shell "input -d $($script:disp) swipe $x $y $x $y 120" }
+  else { & $adb -s $dev shell "input swipe $x $y $x $y 120" }
+}
+"game display=$($script:disp)"
 
-Tap-Game 640 490
-Start-Sleep -Seconds 7
+# 进入游戏 (login screen button)
+Tap-Game 900 790
+Start-Sleep -Seconds 8
 if (-not $hasSave) {
-  1..6 | ForEach-Object { Tap-Game 640 360; Start-Sleep -Milliseconds 1200 }
+  1..6 | ForEach-Object { Tap-Game 960 540; Start-Sleep -Milliseconds 1200 }
   Tap-Game ([int]$Hero.Split(' ')[0]) ([int]$Hero.Split(' ')[1])
   Start-Sleep -Milliseconds 800
-  Tap-Game 640 668
+  Tap-Game 900 800
 }
-Start-Sleep -Seconds 8
+Start-Sleep -Seconds 10
 "in town (expected)"
-# close the login notice (shown once ftueDone is set)
-Tap-Game 1143 38
+# close the announcement panel (shown once per login)
+Tap-Game 1730 40
 Start-Sleep -Seconds 2
 if ($Fight) {
   # town -> Dadu city -> fight button of the selected stage
