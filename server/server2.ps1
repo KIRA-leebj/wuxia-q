@@ -77,7 +77,7 @@ $script:handler = {
   }
   $stream = $sock.GetStream()
   # skill (wuxue) upgrade cap: every upgrade step adds exactly one level, and never past this
-  $script:skillLvCap = 6
+  $script:skillLvCap = 250   # TEMP: level-marker diagnostic, revert to 6
   # acupoint (jingluo) level cap
   $script:jlLvCap = 30
   # biguan materials are pinned: they read 999 and never move, whatever the game tries to spend or add
@@ -97,6 +97,9 @@ $script:handler = {
   $script:eqTpCap = 20
   # innate skill advance cap (grade A / innate are both 50)
   $script:skillTpCap = 50
+  # pinned neixi / xuanqi balances (one million each)
+  $script:renMoneyPin = 1000000
+  $script:duMoneyPin = 1000000
   # refine / advance stones (jing lian / bai lian / qian lian / shen lian)
   foreach ($pt in @('ID215', 'ID216', 'ID217', 'ID218')) { $script:pinItems[$pt] = 999 }
   # heroine gifts (rouge box / flowers / perfume / incense / rose / tulip), zhuwei drums and
@@ -212,13 +215,23 @@ $script:handler = {
   function H-Load {
     $sf = H-StatePath
     $newz = $false
-    if ($script:cz -gt 1 -and -not (Test-Path $sf) -and (Test-Path $stateFile)) { Copy-Item $stateFile $sf -Force; $newz = $true }
+    # A new game zone starts from the maxed template, NOT from a copy of state.json: cloning the
+    # first character's save is what made every "new game" identical to the old one. The template is
+    # produced by tools/make-max-save.py; state.json is only a fallback when it is missing.
+    if ($script:cz -gt 1 -and -not (Test-Path $sf)) {
+      $tpl = Join-Path (Split-Path $stateFile -Parent) 'state.template.json'
+      if (Test-Path $tpl) { Copy-Item $tpl $sf -Force; $newz = $true }
+      elseif (Test-Path $stateFile) { Copy-Item $stateFile $sf -Force; $newz = $true }
+    }
     if (Test-Path $sf) {
       try {
         $o = (Get-Content $sf -Raw | ConvertFrom-Json)
         # money stays fixed (user rule); reputation and item counts are normal currencies now:
         # they change as the game spends and earns them (no load-time pinning)
         $o.coins = [int64]1000000000; $o.credits = [int64]10000000
+        # neixi (ren_money) and xuanqi (du_money) are pinned like the coins: the neixiu tabs cannot drain them
+        $o | Add-Member -NotePropertyName renMoney -NotePropertyValue ([int64]$script:renMoneyPin) -Force
+        $o | Add-Member -NotePropertyName duMoney -NotePropertyValue ([int64]$script:duMoneyPin) -Force
         if (-not ($o.PSObject.Properties.Name -contains 'shengwang')) { $o | Add-Member -NotePropertyName shengwang -NotePropertyValue ([int64]1000) }
         # reputation is a normal earned currency: it is never clamped on load any more
         if (-not ($o.PSObject.Properties.Name -contains 'items') -or -not $o.items) { $o | Add-Member -NotePropertyName items -NotePropertyValue ([pscustomobject]@{}) -Force }
@@ -292,6 +305,25 @@ $script:handler = {
               }
             }
             if ($sfx) { $chg0 = $true }
+          }
+          # skill books in the bag: advance (tp) up to their grade cap and carry a top-grade free
+          # attribute, so the skill detail screen shows both the advance and the wash entry
+          if ($o.PSObject.Properties.Name -contains 'skills' -and $o.skills) {
+            $kfix = $false
+            $kfa = [pscustomobject]@{ type = 'hp'; num = 12000 }
+            $faRow2 = H-CfgRow 'skillFreeAttr' '5'
+            if ($faRow2 -and $faRow2.hp -and $null -ne $faRow2.hp.maxNum) { $kfa = [pscustomobject]@{ type = 'hp'; num = [int][double]$faRow2.hp.maxNum } }
+            foreach ($s0 in @($o.skills)) {
+              if (-not $s0) { continue }
+              $capTp = $script:skillTpCap
+              $gt = ([string]$s0.tid)
+              if ($gt.Length -ge 2) { $capTp = @{ D = 0; C = 10; B = 30; A = $script:skillTpCap }[$gt.Substring(1, 1)]; if ($null -eq $capTp) { $capTp = $script:skillTpCap } }
+              $ctp = 0; if (H-Has $s0 'tp') { $ctp = [int]$s0.tp }
+              if ($ctp -ne $capTp) { H-Prop $s0 'tp' $capTp; $kfix = $true }
+              $cfa = $null; if (H-Has $s0 'fa') { $cfa = $s0.fa }
+              if (-not $cfa -or [string]$cfa.type -ne [string]$kfa.type -or [int]$cfa.num -ne [int]$kfa.num) { H-Prop $s0 'fa' $kfa; $kfix = $true }
+            }
+            if ($kfix) { $chg0 = $true }
           }
           # every equip is at max advance level
           if ($o.PSObject.Properties.Name -contains 'equips') {

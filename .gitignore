@@ -39,3 +39,7 @@
 # runtime arena roster shared by every character (re-rolled when absent)
 /server/arena.json
 /server/accounts.json
+
+# intermediate data produced by tools/make-max-save.py (regenerate at will)
+/notes/_skills.db
+/notes/_lvmap.json
