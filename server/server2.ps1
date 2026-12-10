@@ -77,7 +77,7 @@ $script:handler = {
   }
   $stream = $sock.GetStream()
   # skill (wuxue) upgrade cap: every upgrade step adds exactly one level, and never past this
-  $script:skillLvCap = 250   # TEMP: level-marker diagnostic, revert to 6
+  $script:skillLvCap = 6
   # acupoint (jingluo) level cap
   $script:jlLvCap = 30
   # biguan materials are pinned: they read 999 and never move, whatever the game tries to spend or add
@@ -104,7 +104,7 @@ $script:handler = {
   foreach ($pt in @('ID215', 'ID216', 'ID217', 'ID218')) { $script:pinItems[$pt] = 999 }
   # heroine gifts (rouge box / flowers / perfume / incense / rose / tulip), zhuwei drums and
   # banners, and the cold-jade awl
-  foreach ($pt in @('ID239', 'ID237', 'ID238', 'ID240', 'ID640', 'ID641', 'ID768', 'ID770', 'ID197')) { $script:pinItems[$pt] = 999 }
+  foreach ($pt in @('ID239', 'ID237', 'ID238', 'ID240', 'ID640', 'ID641', 'ID768', 'ID770', 'ID197', 'ID772')) { $script:pinItems[$pt] = 999 }
   # training ground: 3 random exercises (cfg xiulian.items, weighted by refresh_weight) + done flags
   function H-XiulianRoll($st) {
     $items = H-CfgRow 'xiulian' 'items'
