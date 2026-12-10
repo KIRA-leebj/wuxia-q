@@ -1449,6 +1449,9 @@ $script:handler = {
   function H-SkillUnrenderable($tid) {
     $c = H-CfgRow 'skills' ([string]$tid)
     if (-not $c) { return $true }
+    # only the heart methods (str_equip_type_0) take the benefit path; every other type shows its
+    # power and only needs growth.power, which these rows have
+    if ([string]$c.type -ne 'str_equip_type_0') { return $false }
     if ($null -eq $c.benefit) { return $true }
     $bn = @($c.benefit.PSObject.Properties)
     if ($bn.Count -eq 0) { return $true }
