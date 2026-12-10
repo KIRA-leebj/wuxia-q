@@ -91,6 +91,11 @@ $script:handler = {
   foreach ($pt in @('ID075', 'ID076', 'ID077', 'ID775', 'ID795', 'ID181')) { $script:pinItems[$pt] = 999 }
   # link-name stone and the quench (equip transfer / reshape) stones
   foreach ($pt in @('ID038', 'ID068', 'ID078', 'ID773', 'ID774')) { $script:pinItems[$pt] = 999 }
+  # the rest of the equip-wash chain stones: five grades (qian-duan / bai-duan / jing-cui) x
+  # ten stats (ming / wu / zhen / su / fang / zhun / yin / kang / bao / sha)
+  for ($pi = 39; $pi -le 67; $pi++) { $script:pinItems[('ID0' + $pi)] = 999 }
+  # gem quench tokens (ordinary / advanced) and the two wuji immortal pills
+  foreach ($pt in @('ID793', 'ID794', 'ID972', 'ID973')) { $script:pinItems[$pt] = 999 }
   # smelting stone (used by the equip smelt tab)
   $script:pinItems['ID003'] = 999
   # every equip sits at max advance (jinjie) level
@@ -424,8 +429,8 @@ $script:handler = {
   # bags (state.items / state.souls) are objects: tid -> count
   function H-BagGet($bag, $tid) {
     if ($tid -and $script:pinItems -and $script:pinItems.ContainsKey([string]$tid)) { return [int]$script:pinItems[[string]$tid] }
-    if ($null -eq $bag -or -not $tid) { return 0 }
-    return [int]$bag.([string]$tid)
+    if ($bag -and ($bag.PSObject.Properties.Name -contains $tid)) { return [int]$bag.$tid }
+    return 0
   }
   function H-BagSet($bag, $tid, $n) {
     # pinned biguan materials never change, no matter what is written
@@ -504,8 +509,8 @@ $script:handler = {
   }
   function H-BagObj($st, $name, $tid) {
     $b = H-Bag $st $name
-    if ($null -eq $b -or -not $tid) { return $null }
-    return $b.([string]$tid)
+    if ($b.PSObject.Properties.Name -contains [string]$tid) { return $b.([string]$tid) }
+    return $null
   }
   function H-BagPut($st, $name, $tid, $val) {
     $b = H-Bag $st $name
@@ -1288,11 +1293,7 @@ $script:handler = {
     return 1
   }
   function H-Prop($o, $name, $val) { $o | Add-Member -NotePropertyName $name -NotePropertyValue $val -Force }
-  # Property probe. The old form built the FULL property-name array on every call and then did a
-  # linear -contains over it; H-Has is called tens of thousands of times per login, so that was
-  # pure overhead. Without Set-StrictMode, reading a missing member just yields $null, which is
-  # exactly the answer wanted. Note: a property that EXISTS but is null still reports "absent".
-  function H-Has($o, $name) { return ($null -ne $o -and $null -ne $o.$name) }
+  function H-Has($o, $name) { return ($o -and ($o.PSObject.Properties.Name -contains $name) -and ($null -ne $o.$name)) }
   function H-Num($v) { return ([double]$v).ToString([Globalization.CultureInfo]::InvariantCulture) }
   # big single-row cfg maps (gems / doublegems / zhulian props ...), parsed once
   $bigCfg = @{}
@@ -4033,7 +4034,7 @@ $script:handler = {
         if ($chg) { H-Save $st; H-Log "settled old exp: chiefLv=$($st.level) exp=$($st.exp) heroLv=$($st.heroLevel) heroExp=$($st.heroExp)" }
         $chief = H-Chief $st
         $camps = H-Camps $st $now
-        $heroesJ = '[]'; $slotsJ = ''; $slots2J = ''
+        $heroesJ = '[]'; $slotsJ = ''; $slots2J = ''; $honourJ = '{}'
         if ($st.hero) {
           # heroes with no awake yuanfen are unfinished placeholders: hide them from the list, but
           # keep anyone actually in use (line-up / second line-up / zhuwei) so nothing breaks
@@ -4041,24 +4042,27 @@ $script:handler = {
           foreach ($x in @($st.slots)) { if ($x) { $useH += [string]$x } }
           if ($st.PSObject.Properties.Name -contains 'slots2' -and $st.slots2) { foreach ($x in @($st.slots2)) { if ($x) { $useH += [string]$x } } }
           for ($zi = 0; $zi -lt 8; $zi++) { $zv = [string](H-ZwGet $st 'zwH' $zi); if ($zv) { $useH += $zv } }
-          $__sw = [System.Diagnostics.Stopwatch]::StartNew()
-    $hParts = @('"' + $st.hero + '":' + (H-Hero $st))
+          $hParts = @('"' + $st.hero + '":' + (H-Hero $st))
+          # md.honourLog is what the chief-icon picker iterates (ChiefIconView keeps a hero only
+          # when honourLog[tid] == true), so the same set that makes it into the hero list is
+          # marked as owned - that is what lets the player pick any owned disciple's portrait.
+          $honT = @('"' + $st.hero + '":true')
           $xi = 0
           foreach ($x in @($st.xheroes)) {
             if ($x) {
               if ((-not (H-HasAwakeMarriage $x)) -and ($useH -notcontains [string]$x)) { $xi++; continue }
               $hParts += ('"' + $x + '":' + (H-HeroX $x $xi)); $xi++
+              $honT += ('"' + [string]$x + '":true')
             }
           }
-          $__hx = $__sw.Elapsed.TotalMilliseconds
-    $heroesJ = '{' + ($hParts -join ',') + '}'
+          $heroesJ = '{' + ($hParts -join ',') + '}'
+          $honourJ = '{' + ($honT -join ',') + '}'
           $slotsJ = ',"slots":' + (H-SlotsJ (H-Slots $st))
           if ($st.PSObject.Properties.Name -contains 'slots2' -and $st.slots2) { $slots2J = ',"slots2":' + (H-SlotsJ @($st.slots2)) }
         }
         $eqParts = @()
         foreach ($e in @($st.equips)) { if ($e -and $e.id) { $eqParts += ('"' + $e.id + '":' + (H-Equip $e)) } }
-        $__eq = $__sw.Elapsed.TotalMilliseconds
-    $equipsJ = '{' + ($eqParts -join ',') + '}'
+        $equipsJ = '{' + ($eqParts -join ',') + '}'
         $kjParts = @()
         foreach ($kp in $st.koujues.PSObject.Properties) {
           $kn = [string]$kp.Name
@@ -4078,8 +4082,7 @@ $script:handler = {
         $record = '{"version":1,"storyPlayed":' + $storyJ + ',"campaignRaidsNum":10,"dailySignUp":{"lastTime":0},"jianzhong":{"leftNum":0},"nextPickTimes":[0,0,0],"remainPicks":[5,1,1],"firstPaidPick":{"A":true,"B":true,"firstFree":true},"tenPicksValue":0,"continuousRewards":{"rewards":{}},"ftueDone":true,"login":{"creditBonus":0,"totalLoginDays":1}}'
         $mtree = '{"in_time":0,"normal_times":0,"prayer_times":0,"left_boxes":0,"last_prayer_bonus":0,"redeemed_pkg":[],"activity":1,"end_time":' + ($now + 86400 * 7) + ',"boxes":[],"conf":{"max_times":3,"max_cond":3,"special":false,"free_times":0,"vip_free_times":0,"prayer_credits":0,"normal_credits":0,"effects":[],"items":{"1":{"limit":1,"name":"str_yuanbao","icon":"icn_yuanbb3"}},"week_day":0,"day_time":0}}'
         $resp = '{"success":true,"chief":' + $chief + ',"openStores":{},"notification":{"pvp":0,"arena":0,"system":0,"personal":0},"record":' + $record + ',"campaigns":' + $camps + ',"moneyTree":' + $mtree + ',"jianghu":{"code":"WXQ001","invited":[],"redeemed_bonus":[],"can_redeem":[]},"summit":' + (H-SummitJ $st) + ',"juxian":{"soulPoint":0,"duration":0,"lastUpdateTime":0},"chenghao":' + (H-ChenghaoJ $st) + ',"heroines":' + (H-HeroinesJ $st) + ',"heroineEquips":' + (H-XeAllJ $st) + ',"heroineEquipShards":{},"heroineEquipsShards":{},"heroineBonuses":{},"heroineMonth":{},"heroineCharm":{},"heroineRank":{}' + $(if ((H-Has $st 'curXn') -and $st.curXn) { ',"currentHeroine":"' + [string]$st.curXn + '"' } else { '' }) + ',"heroineTour":' + (H-TourJ $st) + ',"zhuwei":' + (H-ZwJ $st) + ',"vip":{"packageItem":{},"normalItem":{},"vipItem":{},"freeHeroes":[]},"tianxia":{"no_season_config":true,"season_begin_time":0,"season_end_time":0},"xuezhan":{"totalFights":0,"stars":{},"numScrolls":{},"lastFightTime":0,"dailyLimit":0,"attGiven":{},"attributes":[],"tripleBonus":{}},"yudong":{"lastUpdateTime":0,"leftNum":0,"opened":true,"ticket":0,"freeRefreshNum":0,"useRefreshNum":0,"storeItemRecord":{},"tools":{},"attributes":{}},"newyueka":{"cards":["newyk004"],"totalCredits":18000,"surplusTime":0},"arena":' + (H-ArenaJ $st) + ',"xiulian":' + (H-XiulianJ $st) + ',"cantloss":{"yuanshen":0,"nextBossTid":"","curBossTid":"","bossStatus":"","nextBossSpawnTime":0,"bossExpireTime":0},"heroes":' + $heroesJ + $slotsJ + $slots2J + ',"items":' + (H-BagJ $st.items) + ',"limitedItems":{},"newyuekaItems":{},"equips":' + $equipsJ + ',"timedEquips":{},"skills":' + (H-ListJ @($st.skills | Where-Object { $_ -and -not (H-SkillUnrenderable $_.tid) }) 'H-SkillJ') + ',"formations":' + (H-ListJ $st.forms 'H-FormJ') + $(if ($st.fid) { ',"currentFid":"' + [string]$st.fid + '"' } else { '' }) + ',"parts":' + (H-BagJ $st.parts) + ',"doubleGems":{},"soulStones":' + (H-StonesJ $st) + ',"gems":' + (H-BagJ $st.gems) + ',"koujues":' + $koujuesJ + ',"koujueSlots":' + (H-KoujueSlotsJ $st $st.hero) + ',"souls":' + (H-BagJ $st.souls) + ',"bookStore":' + (H-BookStoreJ $st) + ',"eventInfo":' + (H-EventInfoJ $st) + ',"dailyChargeReward":{"enabled":false},"trade":{},"dailySignUp":{"level":1},"activity":{},"quests":' + (H-QuestsJ $st $false) + ',"questCounters":{},"dailyQuests":' + (H-DailyQuestsJ $st $false) + ',"dailyQuestCounters":{},"oldPlayerQuests":{},"oldPlayerCounters":{},"friends":[],"rivals":[],"mails":[],"fights":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
-        H-Log ("PERF heroes=" + [math]::Round($__hx) + " equips=" + [math]::Round($__eq - $__hx) + " rest=" + [math]::Round($__sw.Elapsed.TotalMilliseconds - $__eq) + " total=" + [math]::Round($__sw.Elapsed.TotalMilliseconds))
-    H-Log "gamedata reply hero=$($st.hero) level=$($st.level) credits=$($st.credits) equips=$($eqParts.Count) campaigns=$camps"
+        H-Log "gamedata reply hero=$($st.hero) level=$($st.level) credits=$($st.credits) equips=$($eqParts.Count) campaigns=$camps"
       }
       if ($type -eq 62) {
         $st = H-Load
