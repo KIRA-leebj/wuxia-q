@@ -575,7 +575,7 @@ $script:handler = {
     $want = [Math]::Min(8, [int][Math]::Floor([int]$level / $iv))
     $cur = @(); $o = H-BagObj $st 'jl' $tid; if ($o) { $cur = @($o) }
     if ($cur.Count -lt $want -and $jlCfg.Count -gt 0) {
-      while ($cur.Count -lt $want) { $cur += [pscustomobject]@{ tid = (H-JlRoll @($cur | ForEach-Object { [string]$_.tid })); level = 1; exp = 0 } }
+      while ($cur.Count -lt $want) { $cur += [pscustomobject]@{ tid = (H-JlRoll @($cur | ForEach-Object { [string]$_.tid })); level = $script:jlLvCap; exp = 0 } }
       H-BagPut $st 'jl' $tid @($cur); $chg = $true
     }
     if ([int]$level -ge 105 -and -not (H-BagObj $st 'bg' $tid)) { H-BagPut $st 'bg' $tid ([pscustomobject]@{ stage = 1; level = 0; exp = 0 }); $chg = $true }
@@ -587,10 +587,18 @@ $script:handler = {
     $cur2 = @(); $o2 = H-BagObj $st 'jlb' $tid; if ($o2) { $cur2 = @($o2 | Where-Object { $_ }) }
     if ($cur2.Count -lt $want2 -and $jlBiguanCfg.Count -gt 0) {
       while ($cur2.Count -lt $want2) {
-        $cur2 += [pscustomobject]@{ tid = (H-JlRoll @($cur2 | ForEach-Object { [string]$_.tid }) $null $jlBiguanCfg); level = 1; exp = 0 }
+        $cur2 += [pscustomobject]@{ tid = (H-JlRoll @($cur2 | ForEach-Object { [string]$_.tid }) $null $jlBiguanCfg); level = $script:jlLvCap; exp = 0 }
       }
       H-BagPut $st 'jlb' $tid @($cur2); $chg = $true
     }
+    # every acupoint sits at the level cap: entries written before that rule (or by an old save)
+    # are lifted here, so ordinary and special ones behave the same on old and new saves
+    $bmp = $false
+    foreach ($c1 in @($cur)) { if ($c1 -and [int]$c1.level -lt $script:jlLvCap) { $c1.level = $script:jlLvCap; $c1.exp = 0; $bmp = $true } }
+    if ($bmp) { H-BagPut $st 'jl' $tid @($cur); $chg = $true }
+    $bmp2 = $false
+    foreach ($c2 in @($cur2)) { if ($c2 -and [int]$c2.level -lt $script:jlLvCap) { $c2.level = $script:jlLvCap; $c2.exp = 0; $bmp2 = $true } }
+    if ($bmp2) { H-BagPut $st 'jlb' $tid @($cur2); $chg = $true }
     return $chg
   }
   # a hero leaves the save (consumed for jingluo exp / passed its exp on): free its gear, slots and bags
@@ -4651,7 +4659,9 @@ $script:handler = {
           # pill decides the grade pool (ID004: A/B/C, ID081: A/B, anything else: A); the point restarts at level 1
           $gr = 'A'; if ($item -eq 'ID004') { $gr = 'ABC' } elseif ($item -eq 'ID081') { $gr = 'AB' }
           $arr[$idx - 1].tid = H-JlRoll @($arr | ForEach-Object { [string]$_.tid }) $gr $rCfg
-          $arr[$idx - 1].level = 1; $arr[$idx - 1].exp = 0
+          # a washed acupoint comes back at the level cap (30), for the ordinary and the special
+          # pages alike, so re-rolling never costs the player the levels they had already fed in
+          $arr[$idx - 1].level = $script:jlLvCap; $arr[$idx - 1].exp = 0
           $itemJ = ''
           if ($item) {
             H-BagSet $st.items $item ([Math]::Max(0, (H-BagGet $st.items $item) - 1))
