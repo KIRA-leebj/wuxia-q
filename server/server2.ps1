@@ -5930,6 +5930,11 @@ $script:handler = {
           $mm = [regex]::Match([string]$json, '"enemyId"\s*:\s*"([^"]+)"')
           if ($mm.Success) { $eid = $mm.Groups[1].Value }
         }
+        if ([string]$eid -eq 'ME' -or [string]$eid -eq ('PZ' + [int]$script:cz)) {
+          # challenging our own rank row: show the refusal without simulating or touching counters
+          $resp = '{"success":false,"error":"str_cannot_fight_self","arena":' + (H-ArenaJ2 $st) + $tail
+          H-Log 'arena combat: refused (our own row)'
+        } elseif ($true) {
         $rv = H-ArenaRows $st
         $rival = $null
         foreach ($r in $rv) { if ([string]$r.id -eq $eid) { $rival = $r } }
@@ -5989,6 +5994,7 @@ $script:handler = {
         $al2 = H-ArenaLists $bd2 $st; $t10j2 = @($al2.top); $norj2 = @($al2.nor)
         $resp = '{"success":true,"win":' + $script:simWin + ',"arenaScoreAward":' + $gain + ',"arena":' + (H-ArenaJ2 $st) + ',"top10":[' + ($t10j2 -join ',') + '],"rivals":[' + ($norj2 -join ',') + '],"enemyName":"' + [string]$rival.name + '",' + $rep + ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":0,"exp":0}' + (H-NeiliTail) + ',"bonus":[],"str_bonus":[],"teaching":[],"combatNum":1' + $tail
         H-Log "arena combat vs $eid ($($rival.mainHero)) win rank $oldMe -> $newMe score+$gain"
+        }
       }
       if ($type -eq 138) {
         # rpcGetArenaList {page}: one row per position with us inserted at our own place, so no two
