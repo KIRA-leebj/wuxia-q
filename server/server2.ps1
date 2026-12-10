@@ -105,6 +105,8 @@ $script:handler = {
   # heroine gifts (rouge box / flowers / perfume / incense / rose / tulip), zhuwei drums and
   # banners, and the cold-jade awl
   foreach ($pt in @('ID239', 'ID237', 'ID238', 'ID240', 'ID640', 'ID641', 'ID768', 'ID770', 'ID197', 'ID772')) { $script:pinItems[$pt] = 999 }
+  # zhuwei banner orders: plain (ID083) and advanced (ID769); the premium one is above
+  foreach ($pt in @('ID083', 'ID769')) { $script:pinItems[$pt] = 999 }
   # skill wash items: ling-shi xian-quan (type + value) and wan-zai han-quan (value only)
   foreach ($pt in @('ID979', 'ID980')) { $script:pinItems[$pt] = 999 }
   # training ground: 3 random exercises (cfg xiulian.items, weighted by refresh_weight) + done flags

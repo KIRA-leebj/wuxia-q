@@ -171,10 +171,10 @@ def main():
         f_rows.append({"id": "F%d" % (900 + n), "tid": tid, "level": FORMATION_LV})
 
     # ---- per-hero pills: <hero>ning qi dan x270 and <hero>zhu yan dan x3 --------------------
-    # The two pills are per-hero items (ID1271 = lei lei ning qi dan, ID1272 = lei lei zhu yan
-    # dan, ...). The cfg carries no hero field, so the link is made through the display name:
-    # "<hero name>" + the pill suffix.
-    # strings.json is one big JSON object, not a "key<TAB>json" table
+    # Both pills exist as one item per hero, but the cfg carries no hero field and the pill name
+    # is often an abbreviation of the hero name ("dong fang zhu yan dan" for a hero that is not
+    # literally called "dong fang"), so matching pill name to hero name silently drops entries.
+    # Instead take EVERY item whose display name ends with the pill suffix.
     strings = {}
     sp = os.path.join(CFG, "strings.json")
     if os.path.exists(sp):
@@ -182,33 +182,22 @@ def main():
             strings = json.loads(io.open(sp, encoding="utf-8").read())
         except ValueError:
             strings = {}
-    pill_ningqi, pill_zhuyan = {}, {}
+    hero_pills = {}
     for tid, c in load_cfg("items").items():
         nm = strings.get(c.get("name") or "")
         if not isinstance(nm, str):
             continue
         if nm.endswith("凝气丹") and len(nm) > 3:
-            pill_ningqi.setdefault(nm[:-3], tid)
+            hero_pills[tid] = PILL_NINGQI
         elif nm.endswith("驻颜丹") and len(nm) > 3:
-            pill_zhuyan.setdefault(nm[:-3], tid)
-    hero_pills = {}
-    for tid, c in heroes.items():
-        nm = strings.get(c.get("name") or "")
-        if not isinstance(nm, str):
-            continue
-        if nm in pill_ningqi:
-            hero_pills[pill_ningqi[nm]] = PILL_NINGQI
-        if nm in pill_zhuyan:
-            hero_pills[pill_zhuyan[nm]] = PILL_ZHUYAN
+            hero_pills[tid] = PILL_ZHUYAN
 
     # ---- titles: every chenghao entry at its top level --------------------------------------
     # the server caps a title at len(cfg.levelExp) (server2.ps1: "while ($lv -lt $levExp.Count)"),
     # and the panel scales attrVal by (level - 1), so this is what "title fully maxed" means
-    chenghao = load_cfg("chenghao")
     ch = {}
-    for tid, c in chenghao.items():
-        n = len(c.get("levelExp") or [])
-        ch[tid] = {"level": n, "exp": 0}
+    for tid, c in load_cfg("chenghao").items():
+        ch[tid] = {"level": len(c.get("levelExp") or []), "exp": 0}
 
     # ---- deployed line-up: the arena model reads slots -------------------------------------
     line_up = ([main_hero] + others)[:7]
@@ -273,7 +262,10 @@ def main():
         "koujues": {},
         # the acupoints and the seclusion track are rolled by the server on first load, so the
         # template only has to say how far the hero got
-        "bg": {t: {"stage": 3, "level": 30, "exp": 0, "max": 1} for t in hlv},
+        # seclusion: stage 3 (reincarnated) but ZERO levels done, so the peak level is 0 and the
+        # potential pool is untouched: stage-2 rows pay 30 points, each stage-3 level spends 1
+        # (server2.ps1 H-BiguanPotential), hence peak 0 / 30 points left.
+        "bg": {t: {"stage": 3, "level": 0, "exp": 0, "max": 1} for t in hlv},
         # a brand new character starts with no reputation; appearing in the arena ladder comes from
         # the save file existing, not from the score. The name is left out so the zone number is
         # appended automatically.
