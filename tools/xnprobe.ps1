@@ -1,4 +1,4 @@
-param([string]$HostName = "127.0.0.1", [int]$Port = 8081, [int]$Zone = 8, [string]$Dump = "", [string]$Tp = "", [string]$Lv = "", [string]$Syn = "", [string]$Friend = "", [string]$Wear = "", [string]$UpTest = "", [string]$SetXn = "")
+param([string]$HostName = "127.0.0.1", [int]$Port = 8081, [int]$Zone = 8, [string]$Dump = "", [string]$Tp = "", [string]$Lv = "", [string]$Syn = "", [string]$Friend = "", [string]$Wear = "", [string]$UpTest = "", [string]$TakeOff = "", [string]$SetXn = "")
 # Protocol probe: log in as one zone, ask for the whole game-data reply (51 rpcGetGameData) and
 # check the heroine / miji fields the heroine pages and the bu-zhen (deploy) screen read.
 # Pure ASCII on purpose (the server script must stay 0 non-ASCII bytes; this tool follows the rule).
@@ -83,6 +83,17 @@ try { $md = $r2.json | ConvertFrom-Json; "JSON parse: OK" } catch { "JSON parse:
   $m52 = $r52.json | ConvertFrom-Json
   $hh = $m52.heroes.HA002
   "HA002 with curXn=$SetXn : hp=" + $hh.hp + " ap=" + $hh.ap + " dex=" + $hh.dex + " chr=" + $hh.chr + " crr=" + $hh.crr + " podan=" + $hh.podan + " lianji=" + $hh.lianji + " zhansha=" + $hh.zhansha
+}
+if ($TakeOff) {
+  $w = $TakeOff.Split(',')
+  Send 320 @{ hid = $w[0]; index = [int]$w[1] } | Out-Null
+  $rt = Recv
+  "320 reply: " + $rt.json.Substring(0, [Math]::Min(400, $rt.json.Length))
+  Send 51 @{} | Out-Null
+  $r53 = Recv
+  $m53 = $r53.json | ConvertFrom-Json
+  "AH022 equips after takeoff = " + ($m53.heroines.($w[0]).equips | ConvertTo-Json -Compress)
+  "entry x951: " + ($m53.heroineEquips.x951 | ConvertTo-Json -Compress)
 }
 $c.Close(); exit 1 }
 "--- heroine top level ---"
@@ -181,5 +192,16 @@ if ($SetXn) {
   $m52 = $r52.json | ConvertFrom-Json
   $hh = $m52.heroes.HA002
   "HA002 with curXn=$SetXn : hp=" + $hh.hp + " ap=" + $hh.ap + " dex=" + $hh.dex + " chr=" + $hh.chr + " crr=" + $hh.crr + " podan=" + $hh.podan + " lianji=" + $hh.lianji + " zhansha=" + $hh.zhansha
+}
+if ($TakeOff) {
+  $w = $TakeOff.Split(',')
+  Send 320 @{ hid = $w[0]; index = [int]$w[1] } | Out-Null
+  $rt = Recv
+  "320 reply: " + $rt.json.Substring(0, [Math]::Min(400, $rt.json.Length))
+  Send 51 @{} | Out-Null
+  $r53 = Recv
+  $m53 = $r53.json | ConvertFrom-Json
+  "AH022 equips after takeoff = " + ($m53.heroines.($w[0]).equips | ConvertTo-Json -Compress)
+  "entry x951: " + ($m53.heroineEquips.x951 | ConvertTo-Json -Compress)
 }
 $c.Close()

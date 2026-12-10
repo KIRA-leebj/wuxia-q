@@ -95,8 +95,13 @@ $script:handler = {
   $script:pinItems['ID003'] = 999
   # every equip sits at max advance (jinjie) level
   $script:eqTpCap = 20
+  # innate skill advance cap (grade A / innate are both 50)
+  $script:skillTpCap = 50
   # refine / advance stones (jing lian / bai lian / qian lian / shen lian)
   foreach ($pt in @('ID215', 'ID216', 'ID217', 'ID218')) { $script:pinItems[$pt] = 999 }
+  # heroine gifts (rouge box / flowers / perfume / incense / rose / tulip), zhuwei drums and
+  # banners, and the cold-jade awl
+  foreach ($pt in @('ID239', 'ID237', 'ID238', 'ID240', 'ID640', 'ID641', 'ID768', 'ID770', 'ID197')) { $script:pinItems[$pt] = 999 }
   # training ground: 3 random exercises (cfg xiulian.items, weighted by refresh_weight) + done flags
   function H-XiulianRoll($st) {
     $items = H-CfgRow 'xiulian' 'items'
@@ -252,7 +257,8 @@ $script:handler = {
             foreach ($hpn in @($o.jl.PSObject.Properties.Name)) {
               $jarr = @($o.jl.$hpn)
               foreach ($jj in $jarr) {
-                if ($jj -and [int]$jj.level -gt $script:jlLvCap) { $jj.level = $script:jlLvCap; $jj.exp = 0; $jfix = $true }
+                # every acupoint sits at the cap: raise short ones as well as lowering over-cap ones
+                if ($jj -and [int]$jj.level -ne $script:jlLvCap) { $jj.level = $script:jlLvCap; $jj.exp = 0; $jfix = $true }
               }
             }
             if ($jfix) { $chg0 = $true }
@@ -267,6 +273,25 @@ $script:handler = {
               if ($kseen.ContainsKey($kk2)) { $ka[$ki2] = $null; $kdup = $true } else { $kseen[$kk2] = 1 }
             }
             if ($kdup) { H-Prop $o 'kjs' ($ka + (@($null) * (7 - $ka.Count))) ; $chg0 = $true }
+          }
+          # the innate (talent) skill is fully advanced and carries a top-grade washed free attribute
+          if ($o.PSObject.Properties.Name -contains 'ttp' -or $true) {
+            $sfx = $false
+            if (-not ($o.PSObject.Properties.Name -contains 'ttp')) { $o | Add-Member -NotePropertyName ttp -NotePropertyValue ([pscustomobject]@{}) -Force }
+            if (-not ($o.PSObject.Properties.Name -contains 'tfa')) { $o | Add-Member -NotePropertyName tfa -NotePropertyValue ([pscustomobject]@{}) -Force }
+            $faRow = H-CfgRow 'skillFreeAttr' '5'
+            $faNum = 12000
+            if ($faRow -and $faRow.hp -and $null -ne $faRow.hp.maxNum) { $faNum = [int][double]$faRow.hp.maxNum }
+            foreach ($hn in (@($o.hero) + @($o.xheroes))) {
+              if (-not $hn) { continue }
+              $curTp = 0; try { if (H-Has $o.ttp $hn) { $curTp = [int]$o.ttp.$hn } } catch {}
+              if ($curTp -ne $script:skillTpCap) { H-Prop $o.ttp $hn $script:skillTpCap; $sfx = $true }
+              $curFa = $null; try { if (H-Has $o.tfa $hn) { $curFa = $o.tfa.$hn } } catch {}
+              if (-not $curFa -or [string]$curFa.type -ne 'hp' -or [int]$curFa.num -ne $faNum) {
+                H-Prop $o.tfa $hn ([pscustomobject]@{ type = 'hp'; num = $faNum }); $sfx = $true
+              }
+            }
+            if ($sfx) { $chg0 = $true }
           }
           # every equip is at max advance level
           if ($o.PSObject.Properties.Name -contains 'equips') {
@@ -1498,7 +1523,10 @@ $script:handler = {
   }
   # ---- reusable battle machinery (PvE campaign, arena, rob, rival fights) ----
   # Metadata of one usable skill: what the weighted draw and the damage pass need.
-  function H-SkillMeta($c, $tid, $w) {
+  # $lv is the skill's own level (1..6): its power grows by cfg growth.power per level, exactly like
+  # the value the client shows in the skill detail. Without this the battle used the unaugmented
+  # cfg power (e.g. 55 instead of 180 for a level-6 SA616).
+  function H-SkillMeta($c, $tid, $w, $lv = 1) {
     $rg = 'single'
     if ($c.range -and $c.range.type) { $rg = [string]$c.range.type }
     $rap = 0.0; $rmp = 0.0; $rdex = 0.0
@@ -1507,7 +1535,9 @@ $script:handler = {
       if (H-Has $c.ratios 'mp') { $rmp = [double]$c.ratios.mp }
       if (H-Has $c.ratios 'dex') { $rdex = [double]$c.ratios.dex }
     }
-    return @{ tid = $tid; w = $w; power = [double]$c.power; range = $rg; rap = $rap; rmp = $rmp; rdex = $rdex }
+    $pw = [double]$c.power
+    if ($c.growth -and $null -ne $c.growth.power -and [int]$lv -gt 1) { $pw += [double]$c.growth.power * ([int]$lv - 1) }
+    return @{ tid = $tid; w = $w; power = $pw; lv = [int]$lv; range = $rg; rap = $rap; rmp = $rmp; rdex = $rdex }
   }
   # The active skills a unit may release.
   #   innate skill : skills.weight plus the per-hero heroes.skillWeight bonus (top-up value;
@@ -1535,7 +1565,9 @@ $script:handler = {
           if ($sw -gt 0) { $w = $w + [double]$sw }
         }
         if ($w -gt 100.0) { $w = 100.0 }
-        if ($w -gt 0) { $out += (H-SkillMeta $c $intid $w) }
+        $ilv = 1
+        if ($script:tlv -and (H-Has $script:tlv ([string]$tid))) { $ilv = [Math]::Max(1, [int]$script:tlv.([string]$tid)) }
+        if ($w -gt 0) { $out += (H-SkillMeta $c $intid $w $ilv) }
       }
     }
     if ($withWorn -and $script:cur) {
@@ -1546,7 +1578,8 @@ $script:handler = {
         $c = H-CfgRow 'skills' ([string]$sk.tid)
         if (-not $c) { continue }
         $w = [double]$c.weight
-        if ($w -gt 0) { $out += (H-SkillMeta $c ([string]$sk.tid) $w) }
+        $wlv = 1; if (H-Has $sk 'level') { $wlv = [Math]::Max(1, [int]$sk.level) }
+        if ($w -gt 0) { $out += (H-SkillMeta $c ([string]$sk.tid) $w $wlv) }
       }
     }
     return , $out
@@ -5176,7 +5209,7 @@ $script:handler = {
         $fail = ''; $itemsJ = @(); $useJ = ''
         if (-not $stid) { $fail = 'str_can_not_tp' }
         elseif ($type -eq 154) {
-          $max = @{ D = 0; C = 10; B = 30; A = 50 }[$stid.Substring(1, 1)]; if ($inn) { $max = 50 }
+          $max = @{ D = 0; C = 10; B = 30; A = $script:skillTpCap }[$stid.Substring(1, 1)]; if ($inn) { $max = $script:skillTpCap }
           $c = H-CfgRow 'skillTpLevel' ('SJ' + $tp)
           if ($tp -ge [int]$max -or -not $c) { $fail = 'str_max_level' }
           else {
