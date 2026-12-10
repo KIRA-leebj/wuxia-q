@@ -82,7 +82,7 @@ try { $md = $r2.json | ConvertFrom-Json; "JSON parse: OK" } catch { "JSON parse:
   $r52 = Recv
   $m52 = $r52.json | ConvertFrom-Json
   $hh = $m52.heroes.HA002
-  "HA002 with curXn=$SetXn : hp=" + $hh.hp + " ap=" + $hh.ap + " (chr=" + $hh.chr + " crr=" + $hh.crr + ")"
+  "HA002 with curXn=$SetXn : hp=" + $hh.hp + " ap=" + $hh.ap + " dex=" + $hh.dex + " chr=" + $hh.chr + " crr=" + $hh.crr + " podan=" + $hh.podan + " lianji=" + $hh.lianji + " zhansha=" + $hh.zhansha
 }
 $c.Close(); exit 1 }
 "--- heroine top level ---"
@@ -180,6 +180,6 @@ if ($SetXn) {
   $r52 = Recv
   $m52 = $r52.json | ConvertFrom-Json
   $hh = $m52.heroes.HA002
-  "HA002 with curXn=$SetXn : hp=" + $hh.hp + " ap=" + $hh.ap + " (chr=" + $hh.chr + " crr=" + $hh.crr + ")"
+  "HA002 with curXn=$SetXn : hp=" + $hh.hp + " ap=" + $hh.ap + " dex=" + $hh.dex + " chr=" + $hh.chr + " crr=" + $hh.crr + " podan=" + $hh.podan + " lianji=" + $hh.lianji + " zhansha=" + $hh.zhansha
 }
 $c.Close()

@@ -526,10 +526,40 @@ $script:handler = {
       if ($ti -gt 0 -and $line.Substring(0, $ti) -match '^J[A-D]\d+$') { $jlCfg[$line.Substring(0, $ti)] = ($line.Substring($ti + 1) | ConvertFrom-Json) }
     }
   } catch {}
+  # Acupoints come in two families. The eight ordinary ones are rolled from jingluos by hero level;
+  # jingluosBiguan holds the four SPECIAL ones, which jingluosBiguanLock ties to a potential level
+  # (the "fengdian dengji" the seclusion panel shows). The client reads them from a separate hero
+  # field, jingluos_biguan, so both tables are needed here.
+  $jlBiguanCfg = @{}
+  try {
+    foreach ($line in [System.IO.File]::ReadLines((Join-Path $rootDir 'decomp\cfg\jingluosBiguan.txt'))) {
+      $ti = $line.IndexOf("`t")
+      if ($ti -gt 0) { $jlBiguanCfg[$line.Substring(0, $ti)] = ($line.Substring($ti + 1) | ConvertFrom-Json) }
+    }
+  } catch {}
+  $jlBiguanLock = @{}
+  try {
+    foreach ($line in [System.IO.File]::ReadLines((Join-Path $rootDir 'decomp\cfg\jingluosBiguanLock.txt'))) {
+      $ti = $line.IndexOf("`t")
+      if ($ti -gt 0) { $jlBiguanLock[$line.Substring(0, $ti)] = ($line.Substring($ti + 1) | ConvertFrom-Json) }
+    }
+  } catch {}
+  # how many special acupoints a potential level opens: the lock rows are cumulative, so the answer
+  # is simply how many of them the level has already reached
+  function H-JlBiguanCount($peak) {
+    $n = 0
+    foreach ($k in @('1', '2', '3', '4')) {
+      $r = $jlBiguanLock[$k]
+      if ($r -and [int]$peak -ge [int]$r.potentialLevel) { $n++ }
+    }
+    return $n
+  }
   # random acupoint (cfg weight), avoiding the ones the hero already has
-  function H-JlRoll($exclude, $grades) {
-    $pool = @($jlCfg.Values | Where-Object { $exclude -notcontains [string]$_.tid -and (-not $grades -or $grades.IndexOf(([string]$_.tid).Substring(1, 1)) -ge 0) })
-    if ($pool.Count -eq 0) { $pool = @($jlCfg.Values) }
+  function H-JlRoll($exclude, $grades, $tbl) {
+    $src = $jlCfg; if ($tbl) { $src = $tbl }
+    $pool = @($src.Values | Where-Object { $exclude -notcontains [string]$_.tid -and [int]$_.weight -gt 0 -and (-not $grades -or $grades.IndexOf(([string]$_.tid).Substring(1, 1)) -ge 0) })
+    if ($pool.Count -eq 0) { $pool = @($src.Values | Where-Object { $exclude -notcontains [string]$_.tid }) }
+    if ($pool.Count -eq 0) { $pool = @($src.Values) }
     if ($pool.Count -eq 0) { return 'JD000' }
     $tot = 0; foreach ($p in $pool) { $tot += [Math]::Max(1, [int]$p.weight) }
     $r = $rng.Next([Math]::Max(1, $tot))
@@ -549,6 +579,18 @@ $script:handler = {
       H-BagPut $st 'jl' $tid @($cur); $chg = $true
     }
     if ([int]$level -ge 105 -and -not (H-BagObj $st 'bg' $tid)) { H-BagPut $st 'bg' $tid ([pscustomobject]@{ stage = 1; level = 0; exp = 0 }); $chg = $true }
+    # SPECIAL acupoints: the potential level (biguan.level, the "fengdian dengji" on the seclusion
+    # panel) opens them one by one. They live in their own bag so the ordinary eight stay untouched.
+    $bgo = H-BagObj $st 'bg' $tid
+    $peak = 0; if ($bgo -and ($bgo.PSObject.Properties.Name -contains 'level')) { $peak = [int]$bgo.level }
+    $want2 = H-JlBiguanCount $peak
+    $cur2 = @(); $o2 = H-BagObj $st 'jlb' $tid; if ($o2) { $cur2 = @($o2 | Where-Object { $_ }) }
+    if ($cur2.Count -lt $want2 -and $jlBiguanCfg.Count -gt 0) {
+      while ($cur2.Count -lt $want2) {
+        $cur2 += [pscustomobject]@{ tid = (H-JlRoll @($cur2 | ForEach-Object { [string]$_.tid }) $null $jlBiguanCfg); level = 1; exp = 0 }
+      }
+      H-BagPut $st 'jlb' $tid @($cur2); $chg = $true
+    }
     return $chg
   }
   # a hero leaves the save (consumed for jingluo exp / passed its exp on): free its gear, slots and bags
@@ -746,6 +788,18 @@ $script:handler = {
       $val += [int]$jc.value * [int]$j.level
       $jp += '{"tid":"' + $j.tid + '","level":' + [int]$j.level + ',"exp":' + [Math]::Round([double]$j.exp, 2) + ',"benefit":{"' + $ty + '":' + $bv + '}}'
     }
+    # the special acupoints are a SECOND array: the client cross-fades between hero.jingluos and
+    # hero.jingluos_biguan with the arrows on the jingmai page, and a slot only renders unlocked
+    # when its entry is present. Emitted as a JSON array so index 1..n lines up in Lua.
+    $jp2 = @()
+    foreach ($j in @(H-BagObj $st 'jlb' $tid)) {
+      if (-not $j) { continue }
+      $jc = $jlBiguanCfg[[string]$j.tid]; if (-not $jc) { continue }
+      $ty = [string]$jc.type; $bv = [int][Math]::Round([double]$jc.benefit.$ty * [int]$j.level)
+      H-AddAttr $flat $ratio $ty $bv $false
+      $val += [int]$jc.value * [int]$j.level
+      $jp2 += '{"tid":"' + $j.tid + '","level":' + [int]$j.level + ',"exp":' + [Math]::Round([double]$j.exp, 2) + ',"benefit":{"' + $ty + '":' + $bv + '}}'
+    }
     $script:srcLbl = 'biguan'
     $bg = H-BagObj $st 'bg' $tid
     # biguan.attrs is what the seclusion panel prints for the stage-2/3 total bonus (cl_src.lua 386335,
@@ -895,7 +949,7 @@ $script:handler = {
       if ($stp -gt 0) { $tb = H-SkillTpBen $s.tid $stp; if ($tb.type -and $tb.sum) { H-AddAttr $flat $ratio $tb.type $tb.sum $false } }
       if ((H-Has $s 'fa') -and $s.fa.type) { H-AddAttr $flat $ratio $s.fa.type $s.fa.num $false }
     }
-    return @{ flat = $flat; ratio = $ratio; val = $val; gr = $gr; jlJ = ('[' + ($jp -join ',') + ']'); bgJ = $bgJ; rdJ = $rdJ; awJ = $awJ; fmJ = $fmJ; oidJ = ('[' + ($oids -join ',') + ']') }
+    return @{ flat = $flat; ratio = $ratio; val = $val; gr = $gr; jlJ = ('[' + ($jp -join ',') + ']'); jl2J = ('[' + ($jp2 -join ',') + ']'); bgJ = $bgJ; rdJ = $rdJ; awJ = $awJ; fmJ = $fmJ; oidJ = ('[' + ($oids -join ',') + ']') }
   }
   # hero object; stats come from the decoded cfg (decomp\cfg\heroes.txt): base + growth * (level - 1).
   # Without the cfg dump, fall back to generic per-grade numbers.
@@ -949,24 +1003,22 @@ $script:handler = {
       $val = $val + [int][Math]::Round($own[$a] * $r + $f)
     }
     $hp = $tot.hp; $ap = $tot.ap; $mp = $tot.mp; $dex = $tot.dex; $dp = $tot.dp
+    # heroine + worn heroine-equip bonuses, one flat map reused for the main five, the secondary
+    # (hr/dr/chr/crr/cm) and the special attributes (podan/lianji/zhansha/...) further below.
+    # The suit-only keys (yuanwu/juexue/juling) are not hero attributes and are dropped here.
+    $xb = @{}
     if ($xnOn -and -not $script:xnOff -and $script:cur) {
       $xb = H-XnFlat $script:cur
       $xeq = @{}; if ((H-Has $script:cur 'curXn') -and $script:cur.curXn) { $xeq = H-XeFlat $script:cur ([string]$script:cur.curXn) }
       foreach ($k in @($xeq.Keys)) { $xb[$k] = [double]$xb[$k] + [double]$xeq[$k] }
+      foreach ($k in @('yuanwu', 'juexue', 'juling')) { if ($xb.ContainsKey($k)) { $xb.Remove($k) } }
       if ($xb.Count -gt 0) {
-        # main five get the flat number on top; the five probability stats would only take a
-        # flat add as well, which no heroine benefit uses today
         foreach ($k in @($xb.Keys)) {
           if ($k -eq 'hp') { $hp = [int][Math]::Round($hp + [double]$xb[$k]) }
           elseif ($k -eq 'ap') { $ap = [int][Math]::Round($ap + [double]$xb[$k]) }
           elseif ($k -eq 'mp') { $mp = [int][Math]::Round($mp + [double]$xb[$k]) }
           elseif ($k -eq 'dex') { $dex = [int][Math]::Round($dex + [double]$xb[$k]) }
           elseif ($k -eq 'dp') { $dp = [int][Math]::Round($dp + [double]$xb[$k]) }
-          elseif ($k -eq 'hr') { $hr = [int][Math]::Round($hr + [double]$xb[$k]) }
-          elseif ($k -eq 'dr') { $dr = [int][Math]::Round($dr + [double]$xb[$k]) }
-          elseif ($k -eq 'chr') { $chr = [int][Math]::Round($chr + [double]$xb[$k]) }
-          elseif ($k -eq 'crr') { $crr = [int][Math]::Round($crr + [double]$xb[$k]) }
-          elseif ($k -eq 'cm') { $cm = [int][Math]::Round($cm + [double]$xb[$k]) }
         }
         $val = $val + [int][Math]::Round([double]$xb['hp'] + [double]$xb['ap'] + [double]$xb['mp'] + [double]$xb['dex'] + [double]$xb['dp'])
       }
@@ -975,18 +1027,22 @@ $script:handler = {
     foreach ($a in @('hr', 'dr', 'crr', 'chr', 'cm')) {
       $f = [double]$bonus[$a]; if ($grow) { $f += [double]$grow.flat[$a] }
       if ($xsr -and $null -ne $xsr.$a) { $f += [double]$xsr.$a }
+      if ($xb.Count -gt 0 -and $null -ne $xb[$a]) { $f += [double]$xb[$a] }
       $sec[$a] = [int][Math]::Round($sec[$a] + $f)
     }
     $hr = $sec.hr; $dr = $sec.dr; $crr = $sec.crr; $chr = $sec.chr; $cm = $sec.cm
     if ($grow) { $val = $val + [int]$grow.val }
-    $jlJ = '[]'; $bgJ = '{"stage":0,"level":0,"exp":0,"last3rdAdd":[]}'; $rdJ = '{"ren_tp":1,"ren_level":0,"du_tp":1,"du_level":0,"ex_benefit":{}}'; $awJ = '{"normal_level":0,"perfect_level":0,"marriages":[]}'; $fmJ = '[]'
+    $jlJ = '[]'; $jl2J = '[]'; $bgJ = '{"stage":0,"level":0,"exp":0,"last3rdAdd":[]}'; $rdJ = '{"ren_tp":1,"ren_level":0,"du_tp":1,"du_level":0,"ex_benefit":{}}'; $awJ = '{"normal_level":0,"perfect_level":0,"marriages":[]}'; $fmJ = '[]'
     $oidJ = '[]'
-    if ($grow) { $jlJ = $grow.jlJ; $bgJ = $grow.bgJ; $rdJ = $grow.rdJ; $awJ = $grow.awJ; $fmJ = $grow.fmJ; $oidJ = $grow.oidJ }
+    if ($grow) { $jlJ = $grow.jlJ; $jl2J = $grow.jl2J; $bgJ = $grow.bgJ; $rdJ = $grow.rdJ; $awJ = $grow.awJ; $fmJ = $grow.fmJ; $oidJ = $grow.oidJ }
     # special attributes (the "dianfeng shuxing" popup adds numbers to every one of them, so none may be missing)
     $sp = @()
     foreach ($a in @('lianji', 'xixue', 'zhansha', 'podan', 'tuxi', 'hunhou', 'huti', 'poji', 'houjia', 'jianding', 'hard', 'random', 'skill_add_rate', 'skill_add_ap', 'absorb_add_rate', 'absorb_add_dp', 'absorb_del_rate', 'absorb_del_dp')) {
       $f = [double]$bonus[$a]; if ($grow) { $f += [double]$grow.flat[$a] }
       if ($xsr -and $null -ne $xsr.$a) { $f += [double]$xsr.$a }
+      # the heroine and her worn pieces give special attributes too (the yuehua set is +podan on
+      # every part), and the popup shows them on the hero, so they must be added here as well
+      if ($xb.Count -gt 0 -and $null -ne $xb[$a]) { $f += [double]$xb[$a] }
       # hard (jingang) and random (wuxu) are probabilities stored as 0..1 decimals, not point values:
       # rounding them to an integer destroys every source (gems 0.02..0.52, marriage 0.08..0.4).
       if ($a -eq 'hard' -or $a -eq 'random') { $sp += '"' + $a + '":' + [Math]::Round($f, 4) }
@@ -1021,7 +1077,7 @@ $script:handler = {
       $sidsJ = '[' + ((@($script:hsids[[string]$tid]) | ForEach-Object { if ($_) { '"' + $_ + '"' } else { 'null' } }) -join ',') + ']'
     }
     # hero id must be the tid string: the client puts hero.id into the slots array (set-slots, combat result)
-    return '{"id":"' + $tid + '","tid":"' + $tid + '","level":' + $level + ',"exp":' + $exp + ',"tpLevel":' + $tp0 + ',"star":1,"hp":' + $hp + ',"ap":' + $ap + ',"mp":' + $mp + ',"dex":' + $dex + ',"dp":' + $dp + ',"zhenqi":' + $zq + ',"wuxing":' + $wx + ',"hr":' + $hr + ',"dr":' + $dr + ',"crr":' + $crr + ',"chr":' + $chr + ',"cm":' + $cm + ',"value":' + $val + ',"eids":' + $eids + ',"biguan":' + $bgJ + ',"awake":' + $awJ + ',"equip_suits":{},"xiulian_status":' + $xsJ + ',"rendu":' + $rdJ + ',"fmids":' + $fmJ + ',"sids":' + $sidsJ + ',"skill":' + $skillJ + ',"jingluos":' + $jlJ + ',"jingluos_biguan":{},"oids":' + $oidJ + ',' + $spJ + '}'
+    return '{"id":"' + $tid + '","tid":"' + $tid + '","level":' + $level + ',"exp":' + $exp + ',"tpLevel":' + $tp0 + ',"star":1,"hp":' + $hp + ',"ap":' + $ap + ',"mp":' + $mp + ',"dex":' + $dex + ',"dp":' + $dp + ',"zhenqi":' + $zq + ',"wuxing":' + $wx + ',"hr":' + $hr + ',"dr":' + $dr + ',"crr":' + $crr + ',"chr":' + $chr + ',"cm":' + $cm + ',"value":' + $val + ',"eids":' + $eids + ',"biguan":' + $bgJ + ',"awake":' + $awJ + ',"equip_suits":{},"xiulian_status":' + $xsJ + ',"rendu":' + $rdJ + ',"fmids":' + $fmJ + ',"sids":' + $sidsJ + ',"skill":' + $skillJ + ',"jingluos":' + $jlJ + ',"jingluos_biguan":' + $jl2J + ',"oids":' + $oidJ + ',' + $spJ + '}'
   }
   # ids of the equips worn by one hero: the client's equip list checks hero.eids
   function H-Eids($st, $tid) {
@@ -1525,12 +1581,14 @@ $script:handler = {
     }
     # the heroine's own two stat tracks (bonusType -> bonus, bonusType2 -> bonus2 at the unlocked
     # tier) and the friendship track: the client's getHeroineAllBonus adds all three
-    $tp = 1; if (H-Has $own 'tpLevel') { $tp = [int]$own.tpLevel }
+    $tp = 0; if (H-Has $own 'tpLevel') { $tp = [int]$own.tpLevel }
     foreach ($pair in @(@('bonusType', 'bonusTp', 'bonus'), @('bonusType2', 'bonusTp2', 'bonus2'))) {
       $ty = ''; if (H-Has $c $pair[0]) { $ty = [string]$c.($pair[0]) }
       if (-not $ty) { continue }
       $val = 0.0
-      if (H-Has $c $pair[1]) {
+      # tpLevel 0 means the heroine has not advanced yet, so no tier is unlocked: the panel shows
+      # bonus 0 for it and the stat side must agree (it used to leak tier 1 of the table).
+      if ($tp -ge 1 -and (H-Has $c $pair[1])) {
         $arr = @($c.($pair[1]))
         $ix = [Math]::Min([Math]::Max(0, $tp - 1), [Math]::Max(0, $arr.Count - 1))
         if ($arr.Count -gt 0) {
@@ -1538,7 +1596,7 @@ $script:handler = {
           if ($el -is [pscustomobject]) { if (H-Has $el 'bonus') { $val = [double]$el.bonus } } else { $val = [double]$el }
         }
       }
-      if ($val -eq 0 -and (H-Has $c $pair[2])) { $val = [double]$c.($pair[2]) }
+      if ($val -eq 0 -and $tp -ge 1 -and (H-Has $c $pair[2])) { $val = [double]$c.($pair[2]) }
       if ($val -ne 0) { $out[$ty] = [double]$out[$ty] + $val }
     }
     $fl = 0; if (H-Has $own 'friendLevel') { $fl = [int]$own.friendLevel }
@@ -4488,7 +4546,13 @@ $script:handler = {
         $hid = [string]$rq.hid; $jid = [string]$rq.jid
         $arr = @(H-BagObj $st 'jl' $hid | Where-Object { $_ })
         $j = $null; foreach ($x in $arr) { if ([string]$x.tid -eq $jid) { $j = $x } }
-        $jc = $jlCfg[$jid]
+        $jc = $jlCfg[$jid]; $jBag = 'jl'
+        if (-not $j) {
+          # a SPECIAL acupoint lives in its own bag and uses its own cfg table
+          $arr = @(H-BagObj $st 'jlb' $hid | Where-Object { $_ })
+          foreach ($x in $arr) { if ([string]$x.tid -eq $jid) { $j = $x } }
+          $jc = $jlBiguanCfg[$jid]; $jBag = 'jlb'
+        }
         if (-not $j -or -not $jc) {
           $resp = '{"success":false' + $tail
           H-Log "jingluo upgrade hid=$hid jid=$jid refused"
@@ -4516,7 +4580,7 @@ $script:handler = {
           while ($lv -lt $script:jlLvCap -and $ex -ge ([double]$jc.exp * $lv)) { $ex -= [double]$jc.exp * $lv; $lv++ }
           if ($lv -ge $script:jlLvCap) { $ex = 0 }
           $j.level = $lv; $j.exp = [Math]::Round($ex, 2)
-          H-BagPut $st 'jl' $hid @($arr)
+          H-BagPut $st $jBag $hid @($arr)
           H-Save $st
           H-SidsRefresh $st
           $hj = H-HeroAny $st $hid
@@ -4530,7 +4594,11 @@ $script:handler = {
         $st = H-Load
         $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
         $hid = [string]$rq.hid; $idx = [int]$rq.index; $item = [string]$rq.itemId
-        $arr = @(H-BagObj $st 'jl' $hid | Where-Object { $_ })
+        # newJingluo selects the special page: separate bag, separate cfg table
+        $isB = $false; if ($rq -and (H-Has $rq 'newJingluo') -and $rq.newJingluo) { $isB = $true }
+        $rBag = 'jl'; $rCfg = $jlCfg
+        if ($isB) { $rBag = 'jlb'; $rCfg = $jlBiguanCfg }
+        $arr = @(H-BagObj $st $rBag $hid | Where-Object { $_ })
         if ($idx -lt 1 -or $idx -gt $arr.Count) {
           $resp = '{"success":false' + $tail
           H-Log "jingluo reset hid=$hid index=$idx refused (have $($arr.Count))"
@@ -4538,14 +4606,14 @@ $script:handler = {
           $old = [string]$arr[$idx - 1].tid
           # pill decides the grade pool (ID004: A/B/C, ID081: A/B, anything else: A); the point restarts at level 1
           $gr = 'A'; if ($item -eq 'ID004') { $gr = 'ABC' } elseif ($item -eq 'ID081') { $gr = 'AB' }
-          $arr[$idx - 1].tid = H-JlRoll @($arr | ForEach-Object { [string]$_.tid }) $gr
+          $arr[$idx - 1].tid = H-JlRoll @($arr | ForEach-Object { [string]$_.tid }) $gr $rCfg
           $arr[$idx - 1].level = 1; $arr[$idx - 1].exp = 0
           $itemJ = ''
           if ($item) {
             H-BagSet $st.items $item ([Math]::Max(0, (H-BagGet $st.items $item) - 1))
             $itemJ = ',"item":{' + (H-ItemRef $st $item) + '}'
           }
-          H-BagPut $st 'jl' $hid @($arr)
+          H-BagPut $st $rBag $hid @($arr)
           H-Save $st
           $hj = H-HeroAny $st $hid
           $resp = '{"success":true,"hero":' + $hj + ',"heroes":[' + $hj + ']' + $itemJ + $tail
