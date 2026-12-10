@@ -748,7 +748,17 @@ $script:handler = {
     }
     $script:srcLbl = 'biguan'
     $bg = H-BagObj $st 'bg' $tid
-    $bgJ = '{"stage":0,"level":0,"exp":0,"last3rdAdd":[]}'
+    # biguan.attrs is what the seclusion panel prints for the stage-2/3 total bonus (cl_src.lua 386335,
+    # 546346 read md.heroes[tid].biguan.attrs[attrName] and pass the value to getBiguanAttStr).
+    # Without it updateBiguan throws "attempt to index field 'attrs'" and every bonus row stays blank.
+    $bgA = @{}
+    # HeroDetailBiguanHelpView builds its stage-3 total bonus list from a FIXED list of ten attribute
+    # names (cl_src.lua 379207-379237) and reads md.heroes[tid].biguan.attrs[name] for each one.
+    # A name the server omits arrives as nil, getBiguanAttStr then does arithmetic on nil and the
+    # whole slot loop dies, leaving the panel completely blank. Seed every name with 0 so the
+    # client always gets a number, whichever ones this hero actually rolled.
+    foreach ($bn in @('lianji', 'xixue', 'zhansha', 'podan', 'tuxi', 'hunhou', 'huti', 'poji', 'houjia', 'jianding')) { $bgA[$bn] = 0.0 }
+    $bgJ = '{"stage":0,"level":0,"exp":0,"last3rdAdd":[],"attrs":{}}'
     if ($bg) {
       $ht = 'att'; if ($c -and $c.heroType) { $ht = [string]$c.heroType }
       for ($s = 1; $s -le 2; $s++) {
@@ -765,14 +775,24 @@ $script:handler = {
               # per-level increment, so it is multiplied by the hero's (level + tp + peak - 1) later
               if ($s -eq 2) { $gr[[string]$pr[0]] = [double]$gr[[string]$pr[0]] + [double]$pr[1] }
               else { H-AddAttr $flat $ratio $pr[0] $pr[1] $false }
+              $bgA[[string]$pr[0]] = [double]$bgA[[string]$pr[0]] + [double]$pr[1]
             }
           }
         }
       }
-      if ($bg.PSObject.Properties.Name -contains 'add') { foreach ($sa in @($bg.add)) { if ($sa -and $sa.name) { H-AddAttr $flat $ratio $sa.name $sa.value $false } } }
+      if ($bg.PSObject.Properties.Name -contains 'add') {
+        foreach ($sa in @($bg.add)) {
+          if ($sa -and $sa.name) {
+            H-AddAttr $flat $ratio $sa.name $sa.value $false
+            $bgA[[string]$sa.name] = [double]$bgA[[string]$sa.name] + [double]$sa.value
+          }
+        }
+      }
       # last3rdAdd: [1] = the random peak attribute just gained, [2] = the peak levels just gained
       $l3 = '[]'; if (($bg.PSObject.Properties.Name -contains 'last') -and $bg.last) { $l3 = '[{"name":"' + $bg.last.name + '","value":' + [double]$bg.last.value + ',"sid":"' + $bg.last.sid + '"},1]' }
-      $bgJ = '{"stage":' + [int]$bg.stage + ',"level":' + [int]$bg.level + ',"exp":' + [int]$bg.exp + ',"last3rdAdd":' + $l3 + '}'
+      $bgP = @()
+      foreach ($bk in @($bgA.Keys)) { $bgP += ('"' + [string]$bk + '":' + [double]$bgA[$bk]) }
+      $bgJ = '{"stage":' + [int]$bg.stage + ',"level":' + [int]$bg.level + ',"exp":' + [int]$bg.exp + ',"last3rdAdd":' + $l3 + ',"attrs":{' + ($bgP -join ',') + '}}'
     }
     $script:srcLbl = 'rendu'
     $rd = H-BagObj $st 'rd' $tid
