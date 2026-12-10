@@ -1,4 +1,4 @@
-param([string]$HostName = "127.0.0.1", [int]$Port = 8081, [int]$Zone = 8, [string]$Dump = "", [string]$Tp = "", [string]$Lv = "", [string]$Syn = "", [string]$Friend = "", [string]$Wear = "", [string]$UpTest = "", [string]$TakeOff = "", [string]$SetXn = "", [string]$SummitTakeOff = "", [string]$SummitWear = "")
+param([string]$HostName = "127.0.0.1", [int]$Port = 8081, [int]$Zone = 8, [string]$Dump = "", [string]$Tp = "", [string]$Lv = "", [string]$Syn = "", [string]$Friend = "", [string]$Wear = "", [string]$UpTest = "", [string]$TakeOff = "", [string]$SetXn = "", [string]$SummitTakeOff = "", [string]$SummitWear = "", [string]$Tour = "")
 # Protocol probe: log in as one zone, ask for the whole game-data reply (51 rpcGetGameData) and
 # check the heroine / miji fields the heroine pages and the bu-zhen (deploy) screen read.
 # Pure ASCII on purpose (the server script must stay 0 non-ASCII bytes; this tool follows the rule).
@@ -212,5 +212,25 @@ if ($SummitWear) {
   $r56 = Recv
   $m56 = $r56.json | ConvertFrom-Json
   "equips after 323 = " + ($m56.heroines.($w2[0]).equips | ConvertTo-Json -Compress)
+}
+if ($Tour) {
+  $w = $Tour.Split(',')
+  Send 348 @{ hid = $w[0]; tour_type = 0; site = $w[1] } | Out-Null
+  $r348 = Recv
+  "348 begin: " + $r348.json.Substring(0, [Math]::Min(320, $r348.json.Length))
+  Send 349 @{ useItem = 1 } | Out-Null
+  $r349 = Recv
+  "349 accel: " + $r349.json.Substring(0, [Math]::Min(200, $r349.json.Length))
+  Send 347 @{ hid = $w[0] } | Out-Null
+  $r347 = Recv
+  "347 sync : " + $r347.json.Substring(0, [Math]::Min(200, $r347.json.Length))
+  Send 353 @{ hid = $w[0] } | Out-Null
+  $r353 = Recv
+  "353 coll : " + $r353.json.Substring(0, [Math]::Min(420, $r353.json.Length))
+  Send 51 @{} | Out-Null
+  $rT = Recv
+  $mT = $rT.json | ConvertFrom-Json
+  "after: heroineTour=" + ($mT.heroineTour | ConvertTo-Json -Compress)
+  "after: tour_exp=" + $mT.heroines.($w[0]).tour_exp
 }
 $c.Close()

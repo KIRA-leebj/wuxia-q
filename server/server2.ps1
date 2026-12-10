@@ -1446,11 +1446,13 @@ $script:handler = {
     $n = [int][Math]::Round(([double]$r.minNum + [double]$r.maxNum) / 2 + ([double]$r.maxNum - [double]$r.minNum) / 2 * $rng.NextDouble())
     return [pscustomobject]@{ type = $ty; num = $n }
   }
-  # A few skill rows ship with an EMPTY cfg benefit (SA514, SA920, SA924). The client's power label
-  # reads the first benefit key into a GLOBAL and then does benefit[att] + growth[att]; for those rows
-  # both lookups are nil and the whole skill list dies with "arithmetic on a nil value". They cannot be
-  # patched from here because the values come from the client's own cfg dump, so they are simply not
-  # sent: the save keeps them, the list skips them.
+  # Two heart methods (SA920 and SA924) ship with an EMPTY cfg benefit, unlike the other 98 of
+  # of their type. The client's power label reads the first benefit key into a GLOBAL and then does
+  # benefit[att] + growth[att]; for those rows both lookups are nil and the whole skill list dies with
+  # "arithmetic on a nil value". Neither is obtainable in the real game - SA920 has no source at all and
+  # SA924 is a cantloss boss skill - so they are no longer handed out. This guard stays as a backstop in
+  # case a save ever carries one again: the value cannot be patched from here because it comes from the
+  # client's own cfg dump.
   function H-SkillUnrenderable($tid) {
     $c = H-CfgRow 'skills' ([string]$tid)
     if (-not $c) { return $true }
@@ -2027,7 +2029,11 @@ $script:handler = {
     } catch {}
     $sact = $false
     if (H-Has $st 'xneq') { $wn = 0; foreach ($e in @($st.xneq)) { if ($e -and (H-Has $e 'hid') -and [string]$e.hid -eq [string]$tid) { $wn++ } }; if ($wn -ge 3) { $sact = $true } }
-    return '{"tid":"' + $tid + '","level":' + $lv + ',"tpLevel":' + $tp + ',"exp":' + $ex + ',"charm":' + $ch + ',"friendLevel":' + $fl + ',"friendExp":' + $fe + ',"friendship":' + $fsp + ',"friendship_level":' + $fl + ',"friendship_stage":"' + $fstg + '","daily_friendship":' + $fsd + ',"suit_active":' + $(if ($sact) { 'true' } else { 'false' }) + ',"value":' + [int][Math]::Round($val) + ',"benefit":' + $bj + ',"friendship_benefit":' + (H-XnFriendBenefitJ $tid $fl) + ',"suit_benefit":' + (H-XnSuitBenefitJ $st $tid) + ',"bonusType":"' + $bt + '","bonusType2":"' + $bt2 + '","bonus":' + $bn + ',"bonus2":' + $bn2 + ',"bonusTp":[' + ($btpP -join ',') + '],"bonusTp2":[' + ($btp2P -join ',') + '],"levelUpCounter":{"talk":' + $lct + ',"care":' + $lcc + ',"gift":' + $lcg + '},"equips":' + (H-XeSlotsJ $st $tid) + ',"equipShards":{},"shards":{},"friendship_items_limit":{},"states":[]}'
+    # tour_exp: what the tour (yunyou) page prints under the heroine level; the view calls
+    # setString on it, so a missing key throws and the panel stays empty
+    $texp = 0
+    if (H-Has $st 'xtourxp') { if (H-Has $st.xtourxp $tid) { $texp = [int]$st.xtourxp.$tid } }
+    return '{"tid":"' + $tid + '","level":' + $lv + ',"tpLevel":' + $tp + ',"exp":' + $ex + ',"tour_exp":' + $texp + ',"charm":' + $ch + ',"friendLevel":' + $fl + ',"friendExp":' + $fe + ',"friendship":' + $fsp + ',"friendship_level":' + $fl + ',"friendship_stage":"' + $fstg + '","daily_friendship":' + $fsd + ',"suit_active":' + $(if ($sact) { 'true' } else { 'false' }) + ',"value":' + [int][Math]::Round($val) + ',"benefit":' + $bj + ',"friendship_benefit":' + (H-XnFriendBenefitJ $tid $fl) + ',"suit_benefit":' + (H-XnSuitBenefitJ $st $tid) + ',"bonusType":"' + $bt + '","bonusType2":"' + $bt2 + '","bonus":' + $bn + ',"bonus2":' + $bn2 + ',"bonusTp":[' + ($btpP -join ',') + '],"bonusTp2":[' + ($btp2P -join ',') + '],"levelUpCounter":{"talk":' + $lct + ',"care":' + $lcc + ',"gift":' + $lcg + '},"equips":' + (H-XeSlotsJ $st $tid) + ',"equipShards":{},"shards":{},"friendship_items_limit":{},"states":[]}'
   }
   # ---- heroine equip suits ---------------------------------------------------------------
   # cfg.heroineEquipSuits: 11 rows {part_ids:[3 equip tids], bonus:[{type, value}]}. Wearing all
@@ -3460,6 +3466,58 @@ $script:handler = {
     $zw = H-ZwJ $st
     return '{"lastRankPoints":' + $rp + ',"rank":0,"rankPoints":' + $rp + ',"attPoints":' + $ap + ',"combatNum":' + $cn + ',"joinNum":' + $jn + ',"recordWinNumAnother":' + $wn + ',"heroes":' + $heroes + ',"heroines":' + $xnhJ + ',"teams":' + $teamsJ + ',"zhuwei":' + $zw + ',"storeItemRecord":{},"lastDbRank":0,"lastUpdateSummitId":0,"lastBonusSummitId":0,"lastNewbieBonusSummitId":0,"dingjiWinNum":0,"dingjiNum":0}'
   }
+  # ---- heroine tour ("xia nv yun you") ------------------------------------------------------
+  # HeroineTourView (cl_src.lua 244337, UI a_xianv_yunyou_ui) reads md.heroineTour.site,
+  # .heroine_id, .touring, .chance_left, .time_left and md.heroines[hid].tour_exp. The payload used
+  # to carry only {site:1, heroine_id:"", finished:true}; .chance_left was nil, so the page's
+  # "0 < chance_left" threw and the screen never came up.
+  # Save shape: st.xtour = {site, hid, type, end, day, used}; tour exp per heroine in st.xtourxp.
+  function H-TourNum($name, $key, $def) {
+    $raw = $null; try { $raw = H-CfgRaw $name $key } catch {}
+    if (-not $raw) { return $def }
+    $t = ([string]$raw).Trim()
+    if ($t -like '<raw>*') { $t = $t.Substring(5).Trim() }
+    $n = 0
+    if ([int]::TryParse($t, [ref]$n)) { return $n }
+    return $def
+  }
+  function H-TourDay {
+    return [int64][Math]::Floor(([double]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) + 28800.0) / 86400.0)
+  }
+  function H-TourState($st) {
+    $r = @{ site = ''; hid = ''; type = 0; end = 0; day = 0; used = 0 }
+    if (-not (H-Has $st 'xtour')) { return $r }
+    $o = $st.xtour
+    if (H-Has $o 'site') { $r.site = [string]$o.site }
+    if (H-Has $o 'hid') { $r.hid = [string]$o.hid }
+    if (H-Has $o 'type') { $r.type = [int]$o.type }
+    if (H-Has $o 'end') { $r.end = [int64]$o.end }
+    if (H-Has $o 'day') { $r.day = [int64]$o.day }
+    if (H-Has $o 'used') { $r.used = [int]$o.used }
+    return $r
+  }
+  function H-TourJ($st) {
+    $t = H-TourState $st
+    $sites = $null; try { $sites = H-CfgRow 'heroinesTour' 'sites' } catch {}
+    $site = $t.site
+    if (-not $site -and $sites) { foreach ($pp in @($sites.PSObject.Properties)) { $site = [string]$pp.Name; break } }
+    $now2 = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $used = $t.used
+    if ($t.day -ne (H-TourDay)) { $used = 0 }
+    $lim = H-TourNum 'heroinesTour' 'daily_limit' 10
+    $left = $lim - $used; if ($left -lt 0) { $left = 0 }
+    $tl = [int64]0
+    if ($t.hid) { $tl = $t.end - $now2; if ($tl -lt 0) { $tl = 0 } }
+    $touring = ($t.hid -ne '' -and $tl -gt 0)
+    $hidJ = ''
+    if ($t.hid) { $hidJ = '"' + $t.hid + '","touring":' + $(if ($touring) { 'true' } else { 'false' }) } else { $hidJ = '"","touring":false' }
+    return '{"site":"' + $site + '","heroine_id":' + $hidJ + ',"time_left":' + $tl + ',"chance_left":' + $left + ',"tour_type":' + [int]$t.type + ',"start_time":0,"end_time":' + [int64]$t.end + ',"drop_count":0,"finished":' + $(if ($t.hid -ne '' -and $tl -le 0) { 'true' } else { 'false' }) + '}'
+  }
+  function H-TourExp($st, $hid) {
+    if (-not (H-Has $st 'xtourxp')) { return 0 }
+    if (-not (H-Has $st.xtourxp $hid)) { return 0 }
+    return [int]$st.xtourxp.$hid
+  }
   # ---- book store ("menpai miji": the summit / formation screens need it) ----
   # ---- menpai miji (secret manual) ------------------------------------------------------
   # Save shape (all optional until a book exists):
@@ -4010,7 +4068,7 @@ $script:handler = {
         $storyJ = 'false'; if ($st.hero) { $storyJ = 'true' }
         $record = '{"version":1,"storyPlayed":' + $storyJ + ',"campaignRaidsNum":10,"dailySignUp":{"lastTime":0},"jianzhong":{"leftNum":0},"nextPickTimes":[0,0,0],"remainPicks":[5,1,1],"firstPaidPick":{"A":true,"B":true,"firstFree":true},"tenPicksValue":0,"continuousRewards":{"rewards":{}},"ftueDone":true,"login":{"creditBonus":0,"totalLoginDays":1}}'
         $mtree = '{"in_time":0,"normal_times":0,"prayer_times":0,"left_boxes":0,"last_prayer_bonus":0,"redeemed_pkg":[],"activity":1,"end_time":' + ($now + 86400 * 7) + ',"boxes":[],"conf":{"max_times":3,"max_cond":3,"special":false,"free_times":0,"vip_free_times":0,"prayer_credits":0,"normal_credits":0,"effects":[],"items":{"1":{"limit":1,"name":"str_yuanbao","icon":"icn_yuanbb3"}},"week_day":0,"day_time":0}}'
-        $resp = '{"success":true,"chief":' + $chief + ',"openStores":{},"notification":{"pvp":0,"arena":0,"system":0,"personal":0},"record":' + $record + ',"campaigns":' + $camps + ',"moneyTree":' + $mtree + ',"jianghu":{"code":"WXQ001","invited":[],"redeemed_bonus":[],"can_redeem":[]},"summit":' + (H-SummitJ $st) + ',"juxian":{"soulPoint":0,"duration":0,"lastUpdateTime":0},"chenghao":' + (H-ChenghaoJ $st) + ',"heroines":' + (H-HeroinesJ $st) + ',"heroineEquips":' + (H-XeAllJ $st) + ',"heroineEquipShards":{},"heroineEquipsShards":{},"heroineBonuses":{},"heroineMonth":{},"heroineCharm":{},"heroineRank":{}' + $(if ((H-Has $st 'curXn') -and $st.curXn) { ',"currentHeroine":"' + [string]$st.curXn + '"' } else { '' }) + ',"heroineTour":{"site":1,"heroine_id":"","finished":true},"zhuwei":' + (H-ZwJ $st) + ',"vip":{"packageItem":{},"normalItem":{},"vipItem":{},"freeHeroes":[]},"tianxia":{"no_season_config":true,"season_begin_time":0,"season_end_time":0},"xuezhan":{"totalFights":0,"stars":{},"numScrolls":{},"lastFightTime":0,"dailyLimit":0,"attGiven":{},"attributes":[],"tripleBonus":{}},"yudong":{"lastUpdateTime":0,"leftNum":0,"opened":true,"ticket":0,"freeRefreshNum":0,"useRefreshNum":0,"storeItemRecord":{},"tools":{},"attributes":{}},"newyueka":{"cards":["newyk004"],"totalCredits":18000,"surplusTime":0},"arena":' + (H-ArenaJ $st) + ',"xiulian":' + (H-XiulianJ $st) + ',"cantloss":{"yuanshen":0,"nextBossTid":"","curBossTid":"","bossStatus":"","nextBossSpawnTime":0,"bossExpireTime":0},"heroes":' + $heroesJ + $slotsJ + $slots2J + ',"items":' + (H-BagJ $st.items) + ',"limitedItems":{},"newyuekaItems":{},"equips":' + $equipsJ + ',"timedEquips":{},"skills":' + (H-ListJ @($st.skills | Where-Object { $_ -and -not (H-SkillUnrenderable $_.tid) }) 'H-SkillJ') + ',"formations":' + (H-ListJ $st.forms 'H-FormJ') + $(if ($st.fid) { ',"currentFid":"' + [string]$st.fid + '"' } else { '' }) + ',"parts":' + (H-BagJ $st.parts) + ',"doubleGems":{},"soulStones":' + (H-StonesJ $st) + ',"gems":' + (H-BagJ $st.gems) + ',"koujues":' + $koujuesJ + ',"koujueSlots":' + (H-KoujueSlotsJ $st $st.hero) + ',"souls":' + (H-BagJ $st.souls) + ',"bookStore":' + (H-BookStoreJ $st) + ',"eventInfo":' + (H-EventInfoJ $st) + ',"dailyChargeReward":{"enabled":false},"trade":{},"dailySignUp":{"level":1},"activity":{},"quests":' + (H-QuestsJ $st $false) + ',"questCounters":{},"dailyQuests":' + (H-DailyQuestsJ $st $false) + ',"dailyQuestCounters":{},"oldPlayerQuests":{},"oldPlayerCounters":{},"friends":[],"rivals":[],"mails":[],"fights":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $resp = '{"success":true,"chief":' + $chief + ',"openStores":{},"notification":{"pvp":0,"arena":0,"system":0,"personal":0},"record":' + $record + ',"campaigns":' + $camps + ',"moneyTree":' + $mtree + ',"jianghu":{"code":"WXQ001","invited":[],"redeemed_bonus":[],"can_redeem":[]},"summit":' + (H-SummitJ $st) + ',"juxian":{"soulPoint":0,"duration":0,"lastUpdateTime":0},"chenghao":' + (H-ChenghaoJ $st) + ',"heroines":' + (H-HeroinesJ $st) + ',"heroineEquips":' + (H-XeAllJ $st) + ',"heroineEquipShards":{},"heroineEquipsShards":{},"heroineBonuses":{},"heroineMonth":{},"heroineCharm":{},"heroineRank":{}' + $(if ((H-Has $st 'curXn') -and $st.curXn) { ',"currentHeroine":"' + [string]$st.curXn + '"' } else { '' }) + ',"heroineTour":' + (H-TourJ $st) + ',"zhuwei":' + (H-ZwJ $st) + ',"vip":{"packageItem":{},"normalItem":{},"vipItem":{},"freeHeroes":[]},"tianxia":{"no_season_config":true,"season_begin_time":0,"season_end_time":0},"xuezhan":{"totalFights":0,"stars":{},"numScrolls":{},"lastFightTime":0,"dailyLimit":0,"attGiven":{},"attributes":[],"tripleBonus":{}},"yudong":{"lastUpdateTime":0,"leftNum":0,"opened":true,"ticket":0,"freeRefreshNum":0,"useRefreshNum":0,"storeItemRecord":{},"tools":{},"attributes":{}},"newyueka":{"cards":["newyk004"],"totalCredits":18000,"surplusTime":0},"arena":' + (H-ArenaJ $st) + ',"xiulian":' + (H-XiulianJ $st) + ',"cantloss":{"yuanshen":0,"nextBossTid":"","curBossTid":"","bossStatus":"","nextBossSpawnTime":0,"bossExpireTime":0},"heroes":' + $heroesJ + $slotsJ + $slots2J + ',"items":' + (H-BagJ $st.items) + ',"limitedItems":{},"newyuekaItems":{},"equips":' + $equipsJ + ',"timedEquips":{},"skills":' + (H-ListJ @($st.skills | Where-Object { $_ -and -not (H-SkillUnrenderable $_.tid) }) 'H-SkillJ') + ',"formations":' + (H-ListJ $st.forms 'H-FormJ') + $(if ($st.fid) { ',"currentFid":"' + [string]$st.fid + '"' } else { '' }) + ',"parts":' + (H-BagJ $st.parts) + ',"doubleGems":{},"soulStones":' + (H-StonesJ $st) + ',"gems":' + (H-BagJ $st.gems) + ',"koujues":' + $koujuesJ + ',"koujueSlots":' + (H-KoujueSlotsJ $st $st.hero) + ',"souls":' + (H-BagJ $st.souls) + ',"bookStore":' + (H-BookStoreJ $st) + ',"eventInfo":' + (H-EventInfoJ $st) + ',"dailyChargeReward":{"enabled":false},"trade":{},"dailySignUp":{"level":1},"activity":{},"quests":' + (H-QuestsJ $st $false) + ',"questCounters":{},"dailyQuests":' + (H-DailyQuestsJ $st $false) + ',"dailyQuestCounters":{},"oldPlayerQuests":{},"oldPlayerCounters":{},"friends":[],"rivals":[],"mails":[],"fights":[],"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         H-Log "gamedata reply hero=$($st.hero) level=$($st.level) credits=$($st.credits) equips=$($eqParts.Count) campaigns=$camps"
       }
       if ($type -eq 62) {
@@ -5570,6 +5628,141 @@ $script:handler = {
               H-Log "heroine tp $hid stage $tpNow -> $($tpNow + 1) cost=$($cost.Count) kinds"
             }
           }
+        }
+      }
+      if ($type -eq 347 -and $json -match '"hid"') {
+        # rpcSynchronizeTour {hid}: re-read the tour state. The countdown on the tour screen calls
+        # this when it reaches zero, and then swaps to the "collect" layout on its own.
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $resp = '{"success":true,"heroineTour":' + (H-TourJ $st) + $tail
+        H-Log "tour sync -> $(H-TourJ $st)"
+      }
+      if ($type -eq 348 -and $json -match '"site"') {
+        # rpcBeginTour {hid, tour_type, site}: send one heroine out for cfg.heroinesTour.sites[site]
+        # .timing seconds. One tour at a time, daily_limit tours per day.
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $hid = [string]$rq.hid; $site = [string]$rq.site; $tt = 0
+        if ($null -ne $rq.tour_type) { $tt = [int]$rq.tour_type }
+        $own = $null; if ($hid) { $own = H-BagObj $st 'xn' $hid }
+        $sites = $null; try { $sites = H-CfgRow 'heroinesTour' 'sites' } catch {}
+        $sc = $null
+        if ($sites -and $site -and (H-Has $sites $site)) { $sc = $sites.$site }
+        $t = H-TourState $st
+        $today = H-TourDay
+        $used = $t.used; if ($t.day -ne $today) { $used = 0 }
+        $lim = H-TourNum 'heroinesTour' 'daily_limit' 10
+        if (-not $own) {
+          $resp = '{"success":false,"reason":"str_floating_43"' + $tail
+          H-Log "tour begin $hid refused: not owned"
+        } elseif (-not $sc) {
+          $resp = '{"success":false,"reason":"str_floating_43"' + $tail
+          H-Log "tour begin refused: unknown site [$site]"
+        } elseif ($t.hid -ne '' -and $t.end -gt $now) {
+          $resp = '{"success":false,"reason":"str_floating_43"' + $tail
+          H-Log "tour begin $hid refused: $($t.hid) is still out"
+        } elseif ($used -ge $lim) {
+          $resp = '{"success":false,"reason":"str_over_limit"' + $tail
+          H-Log "tour begin $hid refused: daily limit $used/$lim"
+        } else {
+          $timing = 60; if (H-Has $sc 'timing') { $timing = [int]$sc.timing }
+          $nt = [pscustomobject]@{ site = $site; hid = $hid; type = $tt; end = ([int64]$now + $timing); day = $today; used = ($used + 1) }
+          $st | Add-Member -NotePropertyName xtour -NotePropertyValue $nt -Force
+          H-Save $st
+          $resp = '{"success":true,"heroineTour":' + (H-TourJ $st) + $tail
+          H-Log "tour begin $hid at $site type $tt for ${timing}s ($($used + 1)/$lim today)"
+        }
+      }
+      if ($type -eq 349 -and $json -match '"useItem"') {
+        # rpcAccelerateTour {useItem}: cut cfg.heroinesTour.accelerate_time seconds off the clock
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $t = H-TourState $st
+        if ($t.hid -eq '' -or $t.end -le $now) {
+          $resp = '{"success":false,"reason":"str_floating_43"' + $tail
+          H-Log "tour accelerate refused: nothing touring"
+        } else {
+          $acc = H-TourNum 'heroinesTour' 'accelerate_time' 60
+          $ne = [int64]$t.end - $acc
+          if ($ne -lt [int64]$now) { $ne = [int64]$now }
+          $st.xtour | Add-Member -NotePropertyName end -NotePropertyValue $ne -Force
+          H-Save $st
+          $resp = '{"success":true,"heroineTour":' + (H-TourJ $st) + $tail
+          H-Log "tour accelerate -${acc}s by $($t.hid)"
+        }
+      }
+      if ($type -eq 353 -and $json -match '"hid"') {
+        # rpcCollectTourDrops {hid}: a finished tour pays cfg.heroinesTour.sites[site].drops
+        # (drop_min..drop_max rolls, weighted) and adds exp_bonus to the heroine's tour exp.
+        $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
+        $st = H-Load
+        $rq = $null; try { $rq = $json | ConvertFrom-Json } catch {}
+        $hid = [string]$rq.hid
+        $t = H-TourState $st
+        if (-not $hid) { $hid = $t.hid }
+        $sites = $null; try { $sites = H-CfgRow 'heroinesTour' 'sites' } catch {}
+        $sc = $null
+        if ($sites -and $t.site -and (H-Has $sites $t.site)) { $sc = $sites.$t.site }
+        if ($t.hid -eq '' -or $t.hid -ne $hid) {
+          $resp = '{"success":false,"reason":"str_floating_43"' + $tail
+          H-Log "tour collect $hid refused: not touring"
+        } elseif ($t.end -gt $now) {
+          $resp = '{"success":false,"reason":"str_floating_43"' + $tail
+          H-Log "tour collect $hid refused: still out ($([int64]$t.end - $now)s left)"
+        } elseif (-not $sc) {
+          $resp = '{"success":false,"reason":"str_floating_43"' + $tail
+          H-Log "tour collect $hid refused: site [$($t.site)] gone"
+        } else {
+          $got = @{}
+          $dmin = 3; if (H-Has $sc 'drop_min') { $dmin = [int]$sc.drop_min }
+          $dmax = 5; if (H-Has $sc 'drop_max') { $dmax = [int]$sc.drop_max }
+          $rows = @()
+          if (H-Has $sc 'drops') { $rows = @($sc.drops | Where-Object { $_ }) }
+          if ($dmax -lt $dmin) { $dmax = $dmin }
+          $rolls = $rng.Next($dmin, $dmax + 1)
+          if ($rows.Count -gt 0) {
+            for ($ri = 0; $ri -lt $rolls; $ri++) {
+              $wt = 0
+              foreach ($row in $rows) {
+                if ($t.type -eq 1) { if (H-Has $row 'expert_weight') { $wt += [int]$row.expert_weight } else { $wt += 1 } }
+                else { if (H-Has $row 'normal_weight') { $wt += [int]$row.normal_weight } else { $wt += 1 } }
+              }
+              if ($wt -le 0) { continue }
+              $dr = $rng.Next($wt)
+              $pick = $rows[0]
+              foreach ($row in $rows) {
+                if ($t.type -eq 1) { if (H-Has $row 'expert_weight') { $dr -= [int]$row.expert_weight } else { $dr -= 1 } }
+                else { if (H-Has $row 'normal_weight') { $dr -= [int]$row.normal_weight } else { $dr -= 1 } }
+                if ($dr -lt 0) { $pick = $row; break }
+              }
+              if (-not $pick -or -not $pick.tid) { continue }
+              $pn = 1; if (H-Has $pick 'num') { $pn = [int]$pick.num }
+              $ptid = [string]$pick.tid
+              if ($got.ContainsKey($ptid)) { $got[$ptid] = [int]$got[$ptid] + $pn } else { $got[$ptid] = $pn }
+            }
+          }
+          $dropsJ = @()
+          foreach ($gk in @($got.Keys)) {
+            $gn = [int]$got[$gk]
+            H-BagSet $st.items $gk ((H-BagGet $st.items $gk) + $gn)
+            $dropsJ += ('{"item":{"tid":"' + $gk + '","count":' + $gn + '}}')
+          }
+          # tour exp for the heroine (capped by cfg.heroinesTour.heroines[hid].max_exp)
+          $add = 0; if (H-Has $sc 'exp_bonus') { $add = [int]$sc.exp_bonus }
+          $capT = 4000
+          $hcfg = $null; try { $hcfg = H-CfgRow 'heroinesTour' 'heroines' } catch {}
+          if ($hcfg -and (H-Has $hcfg $hid) -and (H-Has $hcfg.$hid 'max_exp')) { $capT = [int]$hcfg.$hid.max_exp }
+          $curExp = H-TourExp $st $hid
+          $newExp = $curExp + $add; if ($newExp -gt $capT) { $newExp = $capT }
+          if (-not (H-Has $st 'xtourxp')) { $st | Add-Member -NotePropertyName xtourxp -NotePropertyValue ([pscustomobject]@{}) -Force }
+          $st.xtourxp | Add-Member -NotePropertyName $hid -NotePropertyValue $newExp -Force
+          $st.xtour | Add-Member -NotePropertyName hid -NotePropertyValue '' -Force
+          $st.xtour | Add-Member -NotePropertyName end -NotePropertyValue ([int64]0) -Force
+          H-Save $st
+          $resp = '{"success":true,"drops":[' + ($dropsJ -join ',') + '],"heroine":' + (H-HeroineJ $st $hid) + ',"heroineTour":' + (H-TourJ $st) + $tail
+          H-Log "tour collect $hid at $($t.site) -> $($got.Count) kinds, exp +$add = $newExp/$capT"
         }
       }
       if ($type -eq 354 -and $json -match '"id"') {
