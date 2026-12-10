@@ -105,6 +105,8 @@ $script:handler = {
   # heroine gifts (rouge box / flowers / perfume / incense / rose / tulip), zhuwei drums and
   # banners, and the cold-jade awl
   foreach ($pt in @('ID239', 'ID237', 'ID238', 'ID240', 'ID640', 'ID641', 'ID768', 'ID770', 'ID197', 'ID772')) { $script:pinItems[$pt] = 999 }
+  # zhuwei drums and banner orders: plain / advanced, the premium ones are in the group above
+  foreach ($pt in @('ID020', 'ID767', 'ID083', 'ID769')) { $script:pinItems[$pt] = 999 }
   # skill wash items: ling-shi xian-quan (type + value) and wan-zai han-quan (value only)
   foreach ($pt in @('ID979', 'ID980')) { $script:pinItems[$pt] = 999 }
   # training ground: 3 random exercises (cfg xiulian.items, weighted by refresh_weight) + done flags
@@ -422,8 +424,8 @@ $script:handler = {
   # bags (state.items / state.souls) are objects: tid -> count
   function H-BagGet($bag, $tid) {
     if ($tid -and $script:pinItems -and $script:pinItems.ContainsKey([string]$tid)) { return [int]$script:pinItems[[string]$tid] }
-    if ($bag -and ($bag.PSObject.Properties.Name -contains $tid)) { return [int]$bag.$tid }
-    return 0
+    if ($null -eq $bag -or -not $tid) { return 0 }
+    return [int]$bag.([string]$tid)
   }
   function H-BagSet($bag, $tid, $n) {
     # pinned biguan materials never change, no matter what is written
@@ -502,8 +504,8 @@ $script:handler = {
   }
   function H-BagObj($st, $name, $tid) {
     $b = H-Bag $st $name
-    if ($b.PSObject.Properties.Name -contains [string]$tid) { return $b.([string]$tid) }
-    return $null
+    if ($null -eq $b -or -not $tid) { return $null }
+    return $b.([string]$tid)
   }
   function H-BagPut($st, $name, $tid, $val) {
     $b = H-Bag $st $name
@@ -1286,7 +1288,11 @@ $script:handler = {
     return 1
   }
   function H-Prop($o, $name, $val) { $o | Add-Member -NotePropertyName $name -NotePropertyValue $val -Force }
-  function H-Has($o, $name) { return ($o -and ($o.PSObject.Properties.Name -contains $name) -and ($null -ne $o.$name)) }
+  # Property probe. The old form built the FULL property-name array on every call and then did a
+  # linear -contains over it; H-Has is called tens of thousands of times per login, so that was
+  # pure overhead. Without Set-StrictMode, reading a missing member just yields $null, which is
+  # exactly the answer wanted. Note: a property that EXISTS but is null still reports "absent".
+  function H-Has($o, $name) { return ($null -ne $o -and $null -ne $o.$name) }
   function H-Num($v) { return ([double]$v).ToString([Globalization.CultureInfo]::InvariantCulture) }
   # big single-row cfg maps (gems / doublegems / zhulian props ...), parsed once
   $bigCfg = @{}
