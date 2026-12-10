@@ -28,6 +28,10 @@ HERO_LEVEL = 220
 HERO_TP = 22
 TALENT_LV = 6
 SKILL_LV = 6
+SKILL_COPIES = 2   # every skill comes as two copies
+# SA920 (yin-yang da bei jue) and SA924 (da bei jue yao) are unobtainable in the real game and their
+# cfg data breaks the client's skill panel, so a new save must never be given them
+SKILL_EXCLUDE = ("SA920", "SA924")
 EQUIP_LV = 213
 EQUIP_TP = 20
 HEROINE_TP = 4
@@ -112,10 +116,13 @@ def main():
         })
         assert lo <= hi and glo <= ghi
 
-    # ---- skills: every cfg skill at level 6, none worn -------------------------------------
+    # ---- skills: every cfg skill at level 6, TWO copies each, none worn --------------------
+    # two copies per skill is what the live save carries, and the client lists duplicates
+    # separately (the skill screen shows "198/99" style counts)
     sk_rows = []
-    for n, tid in enumerate(sorted(skills), start=1):
-        sk_rows.append({"id": "s%d" % n, "tid": tid, "level": SKILL_LV})
+    for n, tid in enumerate(sorted(t for t in skills if t not in SKILL_EXCLUDE), start=1):
+        for _ in range(SKILL_COPIES):
+            sk_rows.append({"id": "s%d" % (len(sk_rows) + 1), "tid": tid, "level": SKILL_LV})
 
     # ---- soul stones: 10 atkSoul (wu hun) + 10 defSoul (yu hun) ----------------------------
     by_type = {}
@@ -282,7 +289,8 @@ def main():
     print("  heroes      %d (main %s, level %d tp %d talent %d)"
           % (len(hlv), main_hero, HERO_LEVEL, HERO_TP, TALENT_LV))
     print("  equips      %d at lv %d / tp %d" % (len(eq_rows), EQUIP_LV, EQUIP_TP))
-    print("  skills      %d at level %d" % (len(sk_rows), SKILL_LV))
+    print("  skills      %d at level %d (%d copies of %d; excluded %s)"
+          % (len(sk_rows), SKILL_LV, SKILL_COPIES, len(skills) - len(SKILL_EXCLUDE), ",".join(SKILL_EXCLUDE)))
     print("  soul stones %d (%d each type)" % (len(ss_rows), STONE_EACH))
     print("  heroines    %d at level %d / tp %d" % (len(xn), hn_max_level, HEROINE_TP))
     print("  hn equips   %d at level %d" % (len(xneq), hn_eq_max))
