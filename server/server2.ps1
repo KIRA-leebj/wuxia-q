@@ -5704,7 +5704,7 @@ $script:handler = {
         if (-not $hid) { $hid = $t.hid }
         $sites = $null; try { $sites = H-CfgRow 'heroinesTour' 'sites' } catch {}
         $sc = $null
-        if ($sites -and $t.site -and (H-Has $sites $t.site)) { $sc = $sites.$t.site }
+        if ($sites -and $t.site -and (H-Has $sites $t.site)) { $sc = $sites.($t.site) }
         if ($t.hid -eq '' -or $t.hid -ne $hid) {
           $resp = '{"success":false,"reason":"str_floating_43"' + $tail
           H-Log "tour collect $hid refused: not touring"
