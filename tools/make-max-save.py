@@ -32,6 +32,8 @@ SKILL_COPIES = 2   # every skill comes as two copies
 # SA920 (yin-yang da bei jue) and SA924 (da bei jue yao) are unobtainable in the real game and their
 # cfg data breaks the client's skill panel, so a new save must never be given them
 SKILL_EXCLUDE = ("SA920", "SA924")
+KOJUE_COPIES = 7   # every koujue (formula) comes as seven copies
+GEM_COPIES = 7     # every gem (22 kinds x 11 levels) comes as seven copies
 EQUIP_LV = 213
 EQUIP_TP = 20
 HEROINE_TP = 4
@@ -199,6 +201,14 @@ def main():
         elif nm.endswith("驻颜丹") and len(nm) > 3:
             hero_pills[tid] = PILL_ZHUYAN
 
+    # ---- koujue (formulas): every one of them, seven copies each ---------------------------
+    # koujues is the bag (tid -> how many copies), kjs is the seven wear slots of the line-up
+    # (null = empty). Levels live in kjl and are not seeded, so every formula starts at level 1
+    # with seven copies available to feed into rpcUpgradeKoujue.
+    koujues = {}
+    for tid in load_cfg("koujue"):
+        koujues[tid] = KOJUE_COPIES
+
     # ---- titles: every chenghao entry at its top level --------------------------------------
     # the server caps a title at len(cfg.levelExp) (server2.ps1: "while ($lv -lt $levExp.Count)"),
     # and the panel scales attrVal by (level - 1), so this is what "title fully maxed" means
@@ -225,13 +235,10 @@ def main():
     for tid, n in hero_pills.items():
         items[tid] = n
 
+    # every gem in the cfg (22 bonus kinds x 11 levels = 242), seven copies each
     gems = {}
-    if os.path.exists(live):
-        try:
-            lo = json.loads(io.open(live, encoding="utf-8").read())
-            gems = {k: 99 for k in (lo.get("gems") or {})}
-        except ValueError:
-            pass
+    for tid in (load_cfg("gems").get("gems") or {}):
+        gems[tid] = GEM_COPIES
 
     state = {
         "hero": main_hero,
@@ -266,7 +273,8 @@ def main():
         "gems": gems,
         "souls": {},
         "parts": {},
-        "koujues": {},
+        "koujues": koujues,
+        "kjs": [None] * 7,
         # the acupoints and the seclusion track are rolled by the server on first load, so the
         # template only has to say how far the hero got
         # seclusion: stage 3 (reincarnated) but ZERO levels done, so the peak level is 0 and the
@@ -295,6 +303,8 @@ def main():
     print("  heroines    %d at level %d / tp %d" % (len(xn), hn_max_level, HEROINE_TP))
     print("  hn equips   %d at level %d" % (len(xneq), hn_eq_max))
     print("  formations  %d at level %d" % (len(f_rows), FORMATION_LV))
+    print("  koujue      %d kinds x %d copies" % (len(koujues), KOJUE_COPIES))
+    print("  gems        %d kinds x %d copies" % (len(gems), GEM_COPIES))
     print("  titles      %d at max level" % len(ch))
     print("  line-up     %s" % ",".join(line_up))
     print("  items       %d kinds at %d" % (len(items), ITEM_STOCK))

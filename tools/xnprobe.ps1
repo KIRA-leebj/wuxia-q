@@ -1,4 +1,4 @@
-param([string]$HostName = "127.0.0.1", [int]$Port = 8081, [int]$Zone = 8, [string]$Dump = "", [string]$Tp = "", [string]$Lv = "", [string]$Syn = "", [string]$Friend = "", [string]$Wear = "", [string]$UpTest = "", [string]$TakeOff = "", [string]$SetXn = "", [string]$SummitTakeOff = "", [string]$SummitWear = "", [string]$Tour = "")
+param([string]$HostName = "127.0.0.1", [int]$Port = 8081, [int]$Zone = 8, [string]$Dump = "", [string]$Tp = "", [string]$Lv = "", [string]$Syn = "", [string]$Friend = "", [string]$Wear = "", [string]$UpTest = "", [string]$TakeOff = "", [string]$SetXn = "", [string]$SummitTakeOff = "", [string]$SummitWear = "", [string]$Tour = "", [string]$Asset = "")
 # Protocol probe: log in as one zone, ask for the whole game-data reply (51 rpcGetGameData) and
 # check the heroine / miji fields the heroine pages and the bu-zhen (deploy) screen read.
 # Pure ASCII on purpose (the server script must stay 0 non-ASCII bytes; this tool follows the rule).
@@ -232,5 +232,14 @@ if ($Tour) {
   $mT = $rT.json | ConvertFrom-Json
   "after: heroineTour=" + ($mT.heroineTour | ConvertTo-Json -Compress)
   "after: tour_exp=" + $mT.heroines.($w[0]).tour_exp
+}
+if ($Asset) {
+  Send 344 @{ hid = $Asset } | Out-Null
+  $r344 = Recv
+  "344 reply: " + $r344.json.Substring(0, [Math]::Min(220, $r344.json.Length))
+  Send 51 @{} | Out-Null
+  $r57 = Recv
+  $m57 = $r57.json | ConvertFrom-Json
+  "chief asset_id after = " + $m57.chief.asset_id + "  honourLog count = " + (@($m57.honourLog.PSObject.Properties).Count)
 }
 $c.Close()
