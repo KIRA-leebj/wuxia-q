@@ -46,6 +46,19 @@ Start-Sleep -Milliseconds 800
 Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"$root\server\server2.ps1" -WindowStyle Hidden
 Start-Sleep -Seconds 2
 
+# The client asks for its version manifest on port 80 before it will draw the login screen, and that
+# port is adb reverse tcp:80 -> tcp:8080. The stub is a SEPARATE script, so restarting the main server
+# does not bring it back; without it the game sits on "version fetch failed, retrying" forever while
+# the main server looks perfectly healthy on 8081.
+$stubUp = $false
+try { $stubUp = [bool](Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction Stop) } catch { $stubUp = $false }
+if (-not $stubUp) {
+  Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"$root\server\httpstub.ps1" -WindowStyle Hidden
+  Start-Sleep -Seconds 2
+  $stubUp = [bool](Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue)
+}
+if ($stubUp) { "httpstub on 8080" } else { "WARNING: httpstub is not listening on 8080 - the game will not get past its version check" }
+
 # The emulator forgets both of these when it reboots: the hosts mapping of the game domains to
 # 127.0.0.1 (bind mount of /data/local/tmp/hosts, needs adb root) and the adb reverse port forwards.
 $hostsNow = (& $adb -s $dev shell cat /etc/hosts) -join "`n"
