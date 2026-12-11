@@ -186,6 +186,9 @@ $script:handler = {
   # test-only switch: WXQ_HPX=<n> multiplies every battle unit's hp, which lets a stalemate (and the
   # juezhan / neili scene) actually happen with the maxed test save that would otherwise one-shot
   $script:hpX = 1.0
+# WXQ_EQBASE=1 folds the worn equips' MAIN attribute into the hero base instead of the flat
+# bucket, so the percentage systems (marriage / formation / title / ...) scale it too.
+$script:eqBase = ($env:WXQ_EQBASE -eq '1')
   if ($env:WXQ_HPX) { $v = 0.0; [void][double]::TryParse([string]$env:WXQ_HPX, [ref]$v); if ($v -gt 0) { $script:hpX = $v } }
 
   function H-StatePath {
@@ -1111,6 +1114,12 @@ $script:handler = {
     $xsr = $null
     if ($script:xst -and ($script:xst.PSObject.Properties.Name -contains [string]$tid)) { $xsr = $script:xst.([string]$tid) }
     $own = @{ hp = $hp; ap = $ap; mp = $mp; dex = $dex; dp = $dp }
+    # equip MAIN attribute folded into the base (opt-in): then the ratio bucket multiplies it as well
+    if ($script:eqBase) {
+      foreach ($a in @('hp', 'ap', 'mp', 'dex', 'dp')) {
+        if ($bonus.ContainsKey('base_' + $a)) { $own[$a] = [double]$own[$a] + [double]$bonus['base_' + $a] }
+      }
+    }
     # stage-2 seclusion pays growth points: they grow the base before the percentage bucket applies
     if ($grow -and $grow.gr) {
       foreach ($a in @('hp', 'ap', 'mp', 'dex', 'dp')) { if ($null -ne $grow.gr[$a]) { $own[$a] = [double]$own[$a] + [double]$grow.gr[$a] * [int]$n } }
@@ -1218,7 +1227,10 @@ $script:handler = {
     foreach ($e in $worn) {
       if ($e.mt -and $e.attr) {
         $k = [string]$e.mt
-        if ($main5 -contains $k) { $b[$k] = ([double]$b[$k] + (H-EquipMain $e)) }
+        if ($main5 -contains $k) {
+          if ($script:eqBase) { $b['base_' + $k] = ([double]$b['base_' + $k] + (H-EquipMain $e)) }
+          else { $b[$k] = ([double]$b[$k] + (H-EquipMain $e)) }
+        }
         $script:srcLbl = 'equip'
         # the equip's extra attributes (cfg benefit): ratios on the five main stats, flat numbers on the rest
         $bh = H-EquipBen $e
@@ -1556,7 +1568,7 @@ $script:handler = {
     $faJ = ''; if ((H-Has $s 'fa') -and $s.fa.type -and $tp -ge 10) { $faJ = ',"freeAttr":{"type":"' + $s.fa.type + '","num":' + [int]$s.fa.num + '}' }
     # tpLevel is only sent for skills that actually advanced. Sending "tpLevel":0 makes the client
     # take the tp branch (0 is truthy in Lua) without drawing the tp layout, so the skill tooltip
-    # ends up with the normal buttons AND the tp 修炼 button stacked on the same spot - nothing is
+    # ends up with the normal buttons AND the tp train button stacked on the same spot - nothing is
     # clickable. With the field absent the view runs updateAsJueZhao and lays out one button set.
     $tpJ = ''; if ($tp -gt 0) { $tpJ = ',"tpLevel":' + $tp }
     return '{"id":"' + $s.id + '","tid":"' + $s.tid + '","level":' + $lv + $tpJ + ',"tpBenefit":' + $tbJ + $faJ + ',"exp":0,"bonusLevel":0,"juejiAddLevel":0,"juejiCompleted":false,"hid":"' + $(if ($s.PSObject.Properties.Name -contains 'hid' -and $s.hid) { [string]$s.hid } else { '' }) + '"' + $extra + '}'

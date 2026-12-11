@@ -1,10 +1,14 @@
 param(
   [int]$Port = 8080,
-  [string]$Log = "C:\Users\leebj\Documents\Claude\wuxia-q\notes\http.log",
-  [string]$RespFile = "C:\Users\leebj\Documents\Claude\wuxia-q\notes\http_resp.txt"
+  [string]$Log = "",
+  [string]$RespFile = ""
 )
 # Tiny HTTP stub for the client's version check on port 8080 (adb reverse tcp:80 -> tcp:8080).
 # One connection at a time, hard deadline per connection so a silent client cannot wedge it.
+# The client asks for its version manifest before it will show the login screen; with nothing
+# listening on 8080 it sits on "version fetch failed, retrying" forever.
+if (-not $Log) { $Log = Join-Path (Split-Path $PSScriptRoot -Parent) 'notes\http.log' }
+if (-not $RespFile) { $RespFile = Join-Path (Split-Path $PSScriptRoot -Parent) 'notes\http_resp.txt' }
 $L1 = [System.Text.Encoding]::GetEncoding(28591)
 function LogLine([string]$s) {
   $line = "[{0:HH:mm:ss.fff}] {1}" -f (Get-Date), $s
