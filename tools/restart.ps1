@@ -50,14 +50,22 @@ Start-Sleep -Seconds 2
 # 127.0.0.1 (bind mount of /data/local/tmp/hosts, needs adb root) and the adb reverse port forwards.
 $hostsNow = (& $adb -s $dev shell cat /etc/hosts) -join "`n"
 if ($hostsNow -notmatch 'btq14\.jianguogame\.com') {
+  # mount --bind of /system/etc/hosts only works as root; "adb root" restarts adbd when it has to
+  # switch, which also drops every reverse mapping, so the reverse block below MUST stay after this.
   & $adb -s $dev root | Out-Null
-  Start-Sleep -Seconds 2
-  & $adb -s $dev shell "printf '127.0.0.1 localhost\n127.0.0.1 game.btq14.jianguogame.com\n127.0.0.1 game.btq16.jianguogame.com\n' > /data/local/tmp/hosts; mount --bind /data/local/tmp/hosts /system/etc/hosts"
-  "hosts mapping restored"
+  Start-Sleep -Seconds 3
+  & $adb -s $dev wait-for-device | Out-Null
+  & $adb -s $dev shell "printf '127.0.0.1 localhost\n::1 ip6-localhost\n127.0.0.1 game.btq14.jianguogame.com\n127.0.0.1 game.btq16.jianguogame.com\n127.0.0.1 game.btq15.jianguogame.com\n' > /data/local/tmp/hosts; mount --bind /data/local/tmp/hosts /system/etc/hosts" | Out-Null
+  $check = (& $adb -s $dev shell cat /etc/hosts) -join "`n"
+  if ($check -notmatch 'btq14\.jianguogame\.com') { "WARNING: hosts mapping FAILED (adbd not root?) - the game cannot resolve its server" }
+  else { "hosts mapping restored" }
 }
 $rev = (& $adb -s $dev reverse --list) -join "`n"
 if ($rev -notmatch 'tcp:8081') { & $adb -s $dev reverse tcp:8081 tcp:8081 | Out-Null; "reverse 8081 restored" }
 if ($rev -notmatch 'tcp:80 ') { & $adb -s $dev reverse tcp:80 tcp:8080 | Out-Null }
+# one device-side reachability probe so a broken tunnel is reported here, not inside the game
+$probe = (& $adb -s $dev shell "toybox nc -w 3 127.0.0.1 8081 < /dev/null && echo OK || echo FAIL") -join ''
+if ($probe -notmatch 'OK') { "WARNING: device cannot reach 127.0.0.1:8081 (reverse mapping broken)" } else { "device -> 127.0.0.1:8081 OK" }
 
 & $adb -s $dev shell am force-stop com.wxqzmhscb.mly
 & $adb -s $dev logcat -c
