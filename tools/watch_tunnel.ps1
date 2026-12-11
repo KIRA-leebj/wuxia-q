@@ -40,8 +40,24 @@ function Repair {
   & $adb -s $Dev reverse tcp:80 tcp:8080 | Out-Null
   Say 'reverse   fixed'
 }
+# the fake server itself is restarted a lot (other tooling kills it); a dead 8081 looks exactly like a
+# broken tunnel from the client's side, so bring it back up instead of leaving the player offline
+function EnsureServer {
+  $l = Get-NetTCPConnection -LocalPort $ServerPort -State Listen -EA SilentlyContinue
+  if ($l) { return $true }
+  Say "server    not listening on $ServerPort - restarting"
+  $srv = Join-Path $PSScriptRoot 'srv.ps1'
+  if (Test-Path $srv) { & $srv *> $null }
+  for ($i = 0; $i -lt 20; $i++) {
+    Start-Sleep -Milliseconds 500
+    if (Get-NetTCPConnection -LocalPort $ServerPort -State Listen -EA SilentlyContinue) { Say 'server    back up'; return $true }
+  }
+  Say 'server    STILL DOWN'
+  return $false
+}
 Say "watch start: $Dev -> 127.0.0.1:$ServerPort every ${Every}s"
 while ($true) {
+  $null = EnsureServer
   $state = (& $adb -s $Dev get-state 2>&1) -join ''
   if ($state -notmatch 'device') { Say "device not ready ($state) - waiting"; Start-Sleep -Seconds $Every; continue }
   $rev = (& $adb -s $Dev reverse --list 2>&1) -join ' '
