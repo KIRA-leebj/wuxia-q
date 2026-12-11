@@ -2052,6 +2052,28 @@ $script:handler = {
       if ($stgs) { foreach ($pr in $stgs.PSObject.Properties) { $s = $pr.Value; if ($s -and (H-Has $s 'min') -and $fl -ge [int]$s.min -and $fl -le [int]$s.max) { $fstg = [string]$pr.Name } } }
     } catch {}
     $sact = $false
+    # AH025 (Xiang'er) has no row in cfg.heroinesGift.heroines (that table only covers AH002..AH023),
+    # so HeroineUtil.getNextLevelBonus does cfg.heroinesGift.heroines[tid].bonus and throws, which
+    # kills the whole "xia nv pei yang" (flower sending) screen. HeroineFriendView only asks for the
+    # next-level bonus while friendship_level < cfg.heroinesGift.levelLimit, so reporting the limit
+    # for heroines the gift table does not know keeps that page renderable.
+    $giftKnows = $true
+    $giftLimit = 30
+    try {
+      $ghAll = H-CfgRow 'heroinesGift' 'heroines'
+      if ($ghAll -and -not (H-Has $ghAll $tid)) { $giftKnows = $false }
+      $glRaw = H-CfgRaw 'heroinesGift' 'levelLimit'
+      if ($glRaw) {
+        $glT = ([string]$glRaw).Trim()
+        if ($glT -like '<raw>*') { $glT = $glT.Substring(5).Trim() }
+        $glN = 0
+        if ([int]::TryParse($glT, [ref]$glN)) { $giftLimit = $glN }
+      }
+    } catch {}
+    if (-not $giftKnows) {
+      if ($fl -lt $giftLimit) { $fl = $giftLimit }
+      if (-not $fstg) { $fstg = 'FD010' }
+    }
     if (H-Has $st 'xneq') { $wn = 0; foreach ($e in @($st.xneq)) { if ($e -and (H-Has $e 'hid') -and [string]$e.hid -eq [string]$tid) { $wn++ } }; if ($wn -ge 3) { $sact = $true } }
     # tour_exp: what the tour (yunyou) page prints under the heroine level; the view calls
     # setString on it, so a missing key throws and the panel stays empty
@@ -3578,9 +3600,24 @@ $script:handler = {
     $tl = [int64]0
     if ($t.hid) { $tl = $t.end - $now2; if ($tl -lt 0) { $tl = 0 } }
     $touring = ($t.hid -ne '' -and $tl -gt 0)
+    # drops: HeroineTourBonusView reads md.heroineTour.drops (it takes #drops and passes drops[1]),
+    # so the preview of what the chosen site can pay has to be there or the reward panel throws
+    # "attempt to get length of field 'drops'" (logcat stack: tourFinished).
+    $dropsJ = '[]'
+    $sc2 = $null
+    if ($sites -and $site -and (H-Has $sites $site)) { $sc2 = $sites.($site) }
+    if ($sc2 -and (H-Has $sc2 'drops')) {
+      $dp = @()
+      foreach ($dr in @($sc2.drops)) {
+        if (-not $dr -or -not $dr.tid) { continue }
+        $dn = 1; if (H-Has $dr 'num') { $dn = [int]$dr.num }
+        $dp += ('{"tid":"' + [string]$dr.tid + '","num":' + $dn + '}')
+      }
+      $dropsJ = '[' + ($dp -join ',') + ']'
+    }
     $hidJ = ''
     if ($t.hid) { $hidJ = '"' + $t.hid + '","touring":' + $(if ($touring) { 'true' } else { 'false' }) } else { $hidJ = '"","touring":false' }
-    return '{"site":"' + $site + '","heroine_id":' + $hidJ + ',"time_left":' + $tl + ',"chance_left":' + $left + ',"tour_type":' + [int]$t.type + ',"start_time":0,"end_time":' + [int64]$t.end + ',"drop_count":0,"finished":' + $(if ($t.hid -ne '' -and $tl -le 0) { 'true' } else { 'false' }) + '}'
+    return '{"site":"' + $site + '","heroine_id":' + $hidJ + ',"time_left":' + $tl + ',"chance_left":' + $left + ',"tour_type":' + [int]$t.type + ',"start_time":0,"end_time":' + [int64]$t.end + ',"drop_count":0,"drops":' + $dropsJ + ',"finished":' + $(if ($t.hid -ne '' -and $tl -le 0) { 'true' } else { 'false' }) + '}'
   }
   function H-TourExp($st, $hid) {
     if (-not (H-Has $st 'xtourxp')) { return 0 }
