@@ -43,6 +43,9 @@ CHECKS = [
     ("侠女 value 字段",           ',"value":\' + [int][Math]::Round($val)',        "deploy screen needs heroine value"),
     ("侠女 空槽 {} 而非 null",    "else { $out += '{}' }",                    "null slot crashes the client"),
     ("侠女经验表首项为0",         "heroineLevelup",                                 "level up math"),
+    ("天赋武学 skillBonus",       "function H-MarriageSkillBonus",                  "marriage skillBonus feeds the innate skill level"),
+    ("skillBonus 进战斗",          "$ilv = $ilv + (H-MarriageSkillBonus",            "combat must see the same level"),
+    ("觉醒跳过 ID1469",            "if ([string]$p.Name -eq 'ID1469') { continue }", "ID1469 has no item row"),
 ]
 
 # things that must NOT come back

@@ -186,6 +186,8 @@ $script:handler = {
   # test-only switch: WXQ_HPX=<n> multiplies every battle unit's hp, which lets a stalemate (and the
   # juezhan / neili scene) actually happen with the maxed test save that would otherwise one-shot
   $script:hpX = 1.0
+$script:trcBuf = @{}
+$script:trcSeq = 0
   if ($env:WXQ_HPX) { $v = 0.0; [void][double]::TryParse([string]$env:WXQ_HPX, [ref]$v); if ($v -gt 0) { $script:hpX = $v } }
 
   function H-StatePath {
@@ -818,6 +820,7 @@ $script:handler = {
   }
   function H-AddAttr($flat, $ratio, $att, $value, $isRatio) {
     $a = [string]$att
+    if ($script:wTid) { $script:trcBuf[$script:wTid] += ("TRC " + $script:trcSeq + " " + $script:wTid + " " + [string]$script:srcLbl + " " + $a + " " + $(if ($isRatio) { 'R' } else { 'F' }) + " " + [string]$value) }
     if ($isRatio) { $ratio[$a] = [double]$ratio[$a] + [double]$value } else { $flat[$a] = [double]$flat[$a] + [double]$value }
   }
   # is one marriage (yuanfen) active for this hero? hero: every group member deployed; equip / skill:
@@ -864,6 +867,37 @@ $script:handler = {
   }
   # everything the growth systems give one hero: flat adds, ratio adds (x the hero's own stat), value,
   # and the JSON blocks the client reads (jingluos / biguan / rendu / awake / fmids)
+  # "talent martial +N" from a marriage / awakening: cfg.marriages[].skillBonus gives extra levels
+  # to the hero's innate skill. The attribute side of a marriage was applied but this field was
+  # never read, so every awakening that advertises the talent-martial bonus did nothing. Summed
+  # over the ACTIVE marriages (same selection and H-MarriageOn gate the benefits use).
+  function H-MarriageSkillBonus($st, $tid) {
+    if (-not $st) { return 0 }
+    $c = $null; if ($heroCfg) { $c = $heroCfg[[string]$tid] }
+    if (-not $c) { return 0 }
+    $mids = @()
+    $bg = H-BagObj $st 'bg' $tid
+    if ($bg -and [int]$bg.stage -ge 3 -and $c.newMarriageIds) { $mids = @($c.newMarriageIds) }
+    elseif ($c.marriageIds) { $mids = @($c.marriageIds) }
+    $aw = H-BagObj $st 'aw' $tid
+    if ($aw) {
+      $ac = H-CfgRow 'heroAwake' $tid
+      if ($ac) {
+        $nb = @($ac.normalBonus); $an = 0
+        if (H-Has $aw 'n') { $an = [int]$aw.n }
+        for ($k = 0; $k -lt $an -and $k -lt $nb.Count; $k++) { if ($nb[$k] -and $nb[$k].marriageId) { $mids += [string]$nb[$k].marriageId } }
+      }
+    }
+    $sum = 0
+    foreach ($mid in $mids) {
+      if (-not $mid) { continue }
+      $mc = H-CfgRow 'marriages' ([string]$mid)
+      if (-not $mc) { continue }
+      if (-not (H-MarriageOn $st $tid $mc)) { continue }
+      if (H-Has $mc 'skillBonus') { $sum += [int]$mc.skillBonus }
+    }
+    return $sum
+  }
   function H-HeroGrow($st, $tid) {
     $flat = @{}; $ratio = @{}; $val = 0; $gr = @{}
     $main5 = @('hp', 'ap', 'mp', 'dex', 'dp')
@@ -1045,6 +1079,7 @@ $script:handler = {
   # Without the cfg dump, fall back to generic per-grade numbers.
   function H-HeroJ($tid, $id, $level, $exp, $eids, $bonus, $xnOn = $false) {
     if (-not $eids) { $eids = '[]' }
+    if ($script:wTid -and [string]$script:trcSeqTid -ne [string]$tid) { $script:trcSeq = [int]$script:trcSeq + 1; $script:trcSeqTid = [string]$tid }
     # breakthrough level has to be known before the stats: the client's HeroUtils.getBaseAttributeValue
     # grows a stat by (level + tpLevel - 1), not (level - 1)
     $tp0 = 0
@@ -1089,6 +1124,7 @@ $script:handler = {
       $r = [double]$bonus['r_' + $a]; $f = [double]$bonus[$a]
       if ($grow) { $r += [double]$grow.ratio[$a]; $f += [double]$grow.flat[$a] }
       if ($xsr -and $null -ne $xsr.$a) { $f += [double]$xsr.$a }
+      if ($script:wTid) { $script:trcBuf[$script:wTid] += ("FIN " + $script:trcSeq + " " + $script:wTid + " " + $a + " base=" + $own[$a] + " ratio=" + [Math]::Round($r,4) + " flat=" + [Math]::Round($f,1) + " = " + [int][Math]::Round($own[$a] * (1 + $r) + $f)) }
       $tot[$a] = [int][Math]::Round($own[$a] * (1 + $r) + $f)
       $val = $val + [int][Math]::Round($own[$a] * $r + $f)
     }
@@ -1118,6 +1154,7 @@ $script:handler = {
       $f = [double]$bonus[$a]; if ($grow) { $f += [double]$grow.flat[$a] }
       if ($xsr -and $null -ne $xsr.$a) { $f += [double]$xsr.$a }
       if ($xb.Count -gt 0 -and $null -ne $xb[$a]) { $f += [double]$xb[$a] }
+      if ($script:wTid) { $script:trcBuf[$script:wTid] += ("FIN " + $script:trcSeq + " " + $script:wTid + " " + $a + " base=" + $sec[$a] + " flat=" + [Math]::Round($f,1) + " = " + [int][Math]::Round($sec[$a] + $f)) }
       $sec[$a] = [int][Math]::Round($sec[$a] + $f)
     }
     $hr = $sec.hr; $dr = $sec.dr; $crr = $sec.crr; $chr = $sec.chr; $cm = $sec.cm
@@ -1149,6 +1186,8 @@ $script:handler = {
       # calls setPower on it. Its level lives in the save's tlv bag (hero tid -> level).
       $tl = 1
       if ($script:tlv -and ($script:tlv.PSObject.Properties.Name -contains [string]$tid)) { $tl = [int]$script:tlv.([string]$tid) }
+      # marriage / awakening grants extra levels on top of the fed-in talent level
+      $tl = $tl + (H-MarriageSkillBonus $script:cur $tid)
       $itp = 0; $ifa = $null
       if ($script:cur) { $v = H-BagObj $script:cur 'ttp' $tid; if ($v) { $itp = [int]$v }; $ifa = H-BagObj $script:cur 'tfa' $tid }
       $skillJ = (H-SkillJ ([pscustomobject]@{ id = ('SK' + $tid); tid = $skTid; level = $tl; tp = $itp; fa = $ifa })).Replace('"hid":""', ('"hid":"' + $tid + '"'))
@@ -1167,6 +1206,10 @@ $script:handler = {
       $sidsJ = '[' + ((@($script:hsids[[string]$tid]) | ForEach-Object { if ($_) { '"' + $_ + '"' } else { 'null' } }) -join ',') + ']'
     }
     # hero id must be the tid string: the client puts hero.id into the slots array (set-slots, combat result)
+    if ($script:wTid -and $script:trcBuf.ContainsKey($script:wTid) -and $script:trcBuf[$script:wTid].Count -gt 0) {
+      H-Log ("SNAP " + $script:trcSeq + " " + $tid + " " + ($script:trcBuf[$script:wTid] -join "~"))
+      $script:trcBuf[$script:wTid] = @()
+    }
     return '{"id":"' + $tid + '","tid":"' + $tid + '","level":' + $level + ',"exp":' + $exp + ',"tpLevel":' + $tp0 + ',"star":1,"hp":' + $hp + ',"ap":' + $ap + ',"mp":' + $mp + ',"dex":' + $dex + ',"dp":' + $dp + ',"zhenqi":' + $zq + ',"wuxing":' + $wx + ',"hr":' + $hr + ',"dr":' + $dr + ',"crr":' + $crr + ',"chr":' + $chr + ',"cm":' + $cm + ',"value":' + $val + ',"eids":' + $eids + ',"biguan":' + $bgJ + ',"awake":' + $awJ + ',"equip_suits":{},"xiulian_status":' + $xsJ + ',"rendu":' + $rdJ + ',"fmids":' + $fmJ + ',"sids":' + $sidsJ + ',"skill":' + $skillJ + ',"jingluos":' + $jlJ + ',"jingluos_biguan":' + $jl2J + ',"oids":' + $oidJ + ',' + $spJ + '}'
   }
   # ids of the equips worn by one hero: the client's equip list checks hero.eids
@@ -1178,6 +1221,8 @@ $script:handler = {
   # sum of the worn equips' main attribute, added on top of the hero's own stats
   # sum of what the worn equips give: main attribute, extra attributes, gems, zhulian
   function H-EquipBonus($st, $tid) {
+    $script:wTid = $(if (@('HA356','HA355','HA352','HA354') -contains [string]$tid) { [string]$tid } else { '' })
+    if ($script:wTid) { $script:trcSeq = [int]$script:trcSeq + 1; $script:trcSeqTid = [string]$tid; $script:trcBuf[$script:wTid] = @() }
     $b = @{}
     $main5 = @('hp', 'ap', 'mp', 'dex', 'dp')
     $worn = @($st.equips | Where-Object { $_ -and $_.hid -and ([string]$_.hid -eq [string]$tid) })
@@ -1185,17 +1230,18 @@ $script:handler = {
     foreach ($e in $worn) {
       if ($e.mt -and $e.attr) {
         $k = [string]$e.mt
-        if ($main5 -contains $k) { $b[$k] = ([double]$b[$k] + (H-EquipMain $e)) }
-        # the equip's extra attributes (cfg benefit): ratios on the five main stats, flat numbers on the rest
+        if ($main5 -contains $k) { $b[$k] = ([double]$b[$k] + (H-EquipMain $e)); if ($script:wTid) { $script:trcBuf[$script:wTid] += ("TRC " + $script:trcSeq + " " + $script:wTid + " equipmain " + $k + " F " + [string](H-EquipMain $e)) } }
+        $script:srcLbl = 'equip'
+      # the equip's extra attributes (cfg benefit): ratios on the five main stats, flat numbers on the rest
         $bh = H-EquipBen $e
-        foreach ($a in @($bh.Keys)) { if ($main5 -contains $a) { $b['r_' + $a] = [double]$b['r_' + $a] + [double]$bh[$a] } else { $b[$a] = [double]$b[$a] + [double]$bh[$a] } }
+        foreach ($a in @($bh.Keys)) { if ($main5 -contains $a) { $b['r_' + $a] = [double]$b['r_' + $a] + [double]$bh[$a]; if ($script:wTid) { $script:trcBuf[$script:wTid] += ("TRC " + $script:trcSeq + " " + $script:wTid + " equipben " + $a + " R " + [string]$bh[$a]) } } else { $b[$a] = [double]$b[$a] + [double]$bh[$a]; if ($script:wTid) { $script:trcBuf[$script:wTid] += ("TRC " + $script:trcSeq + " " + $script:wTid + " equipben " + $a + " F " + [string]$bh[$a]) } } }
       }
       # mounted gems: flat numbers
       if (H-Has $e 'gm') {
         foreach ($g in @($e.gm)) {
           if (-not $g -or -not $g.t) { continue }
           $gb = H-GemBonus $g.t
-          foreach ($a in @($gb.Keys)) { $b[$a] = [double]$b[$a] + [double]$gb[$a] }
+          foreach ($a in @($gb.Keys)) { $b[$a] = [double]$b[$a] + [double]$gb[$a]; if ($script:wTid) { $script:trcBuf[$script:wTid] += ("TRC " + $script:trcSeq + " " + $script:wTid + " gem " + $a + " F " + [string]$gb[$a]) } }
         }
       }
       # zhulian seats: the connect ratio always counts, the active number only while the linked equip is worn too
@@ -1204,10 +1250,10 @@ $script:handler = {
         foreach ($s in @($e.sw)) {
           if (-not $s -or -not $s.zid -or -not $props) { continue }
           $pc = $props.([string]$s.zid); if (-not $pc) { continue }
-          $b['r_' + $pc.connectType] = [double]$b['r_' + $pc.connectType] + [double]$s.cb
+          $b['r_' + $pc.connectType] = [double]$b['r_' + $pc.connectType] + [double]$s.cb; if ($script:wTid) { $script:trcBuf[$script:wTid] += ("TRC " + $script:trcSeq + " " + $script:wTid + " zhulian " + [string]$pc.connectType + " R " + [string]$s.cb) }
           if ($wornT -contains [string]$s.eid) {
             $m = 1.0; if ((H-EquipLv $e) -ge 90) { $m = (H-EquipLv $e) / 90.0 }
-            $b[[string]$pc.activeType] = [double]$b[[string]$pc.activeType] + [double]$s.ab * $m
+            $b[[string]$pc.activeType] = [double]$b[[string]$pc.activeType] + [double]$s.ab * $m; if ($script:wTid) { $script:trcBuf[$script:wTid] += ("TRC " + $script:trcSeq + " " + $script:wTid + " zhulian " + [string]$pc.activeType + " F " + [string]([double]$s.ab * $m)) }
           }
         }
       }
@@ -1679,6 +1725,7 @@ $script:handler = {
         if ($w -gt 100.0) { $w = 100.0 }
         $ilv = 1
         if ($script:tlv -and (H-Has $script:tlv ([string]$tid))) { $ilv = [Math]::Max(1, [int]$script:tlv.([string]$tid)) }
+        $ilv = $ilv + (H-MarriageSkillBonus $script:cur $tid)
         if ($w -gt 0) { $out += (H-SkillMeta $c $intid $w $ilv) }
       }
     }
@@ -2255,6 +2302,7 @@ $script:handler = {
       $tid = [string]$t
       $eb = H-EquipBonus $st $tid
       $fb = H-FormBonus $st $bi
+      if ($script:wTid) { foreach ($k in @($fb.Keys)) { $script:trcBuf[$script:wTid] += ("TRC " + $script:trcSeq + " " + $script:wTid + " form " + $(if ($k.StartsWith('r_')) { $k.Substring(2) + " R " } else { $k + " F " }) + [string]$fb[$k]) } }
       foreach ($k in @($fb.Keys)) { $eb[$k] = [double]$eb[$k] + [double]$fb[$k] }
       # titles (chenghao) are bucketed by formation row: a front cell takes the "front" column of
       # every active title, a middle cell the "middle" column, a back cell the "back" one
@@ -2263,6 +2311,7 @@ $script:handler = {
         $rowKey = H-SlotRow $bi
         if ($cbAll.ContainsKey($rowKey)) {
           $cb = $cbAll[$rowKey]
+          if ($script:wTid) { foreach ($k in @($cb.Keys)) { $script:trcBuf[$script:wTid] += ("TRC " + $script:trcSeq + " " + $script:wTid + " chenghao " + $(if ($k.StartsWith('r_')) { $k.Substring(2) + " R " } else { $k + " F " }) + [string]$cb[$k]) } }
           foreach ($k in @($cb.Keys)) { $eb[$k] = [double]$eb[$k] + [double]$cb[$k] }
         }
       }
@@ -2278,14 +2327,14 @@ $script:handler = {
       if (-not $o) { continue }
       if ($zb.Count -gt 0) {
         foreach ($zk in @($zb.Keys)) {
-          if ($o.PSObject.Properties.Name -contains $zk) { $o.$zk = [double]$o.$zk + [double]$zb[$zk] }
+          if ($o.PSObject.Properties.Name -contains $zk) { if ($script:wTid) { $script:trcBuf[$script:wTid] += ("TRC " + $script:trcSeq + " " + $script:wTid + " zhuwei " + $zk + " F " + [string]$zb[$zk]) }; $o.$zk = [double]$o.$zk + [double]$zb[$zk] }
         }
       }
       # menpai miji: the aoyi page lifts every deployed hero's special stat, the book level scales hp
-      if ($bk.hp -gt 0) { $o.hp = [int][Math]::Round([double]$o.hp * (1.0 + $bk.hp)) }
+      if ($bk.hp -gt 0) { if ($script:wTid) { $script:trcBuf[$script:wTid] += ("TRC " + $script:trcSeq + " " + $script:wTid + " book hp R " + [string]$bk.hp) }; $o.hp = [int][Math]::Round([double]$o.hp * (1.0 + $bk.hp)) }
       if ($bk.aoyi.Count -gt 0) {
         foreach ($ak in @($bk.aoyi.Keys)) {
-          if ($o.PSObject.Properties.Name -contains $ak) { $o.$ak = [double]$o.$ak + [double]$bk.aoyi[$ak] }
+          if ($o.PSObject.Properties.Name -contains $ak) { if ($script:wTid) { $script:trcBuf[$script:wTid] += ("TRC " + $script:trcSeq + " " + $script:wTid + " book " + $ak + " F " + [string]$bk.aoyi[$ak]) }; $o.$ak = [double]$o.$ak + [double]$bk.aoyi[$ak] }
         }
       }
       $sk = ''; if ($o.skill -and $o.skill.tid) { $sk = [string]$o.skill.tid }
@@ -4569,10 +4618,33 @@ $script:handler = {
         $tail = ',"serverTime":' + $now + ',"resetTime":' + $now + ',"result":0}'
         $st = H-Load
         $eqJ = 'null'; $heroJ = 'null'
+        # Find the piece being worn and its body slot (equips.subtype: weapon / headdress / dress /
+        # shoes / accessory). ONE hero may wear only one piece per slot, so the piece that occupied
+        # the slot before has to be taken off first -- the old code just stamped hid on the new one
+        # and left the previous one worn, which is what let a hero end up with two headdress pieces.
+        $newSub = ''
         foreach ($e in @($st.equips)) {
           if ($e -and [string]$e.id -eq $eid) {
-            if (-not $hid -and $e.hid) { $hid = [string]$e.hid }
-            if (-not $hid) { $hid = [string]$st.hero }
+            $ec0 = H-CfgRow 'equips' ([string]$e.tid)
+            if ($ec0 -and (H-Has $ec0 'subtype')) { $newSub = [string]$ec0.subtype }
+            break
+          }
+        }
+        if (-not $hid) {
+          foreach ($e in @($st.equips)) { if ($e -and [string]$e.id -eq $eid -and $e.hid) { $hid = [string]$e.hid } }
+        }
+        if (-not $hid) { $hid = [string]$st.hero }
+        if ($newSub) {
+          foreach ($e in @($st.equips)) {
+            if (-not $e -or [string]$e.id -eq $eid) { continue }
+            if (-not (H-Has $e 'hid') -or [string]$e.hid -ne [string]$hid) { continue }
+            $ec1 = H-CfgRow 'equips' ([string]$e.tid)
+            if (-not $ec1 -or -not (H-Has $ec1 'subtype')) { continue }
+            if ([string]$ec1.subtype -eq $newSub) { $e | Add-Member -NotePropertyName hid -NotePropertyValue '' -Force }
+          }
+        }
+        foreach ($e in @($st.equips)) {
+          if ($e -and [string]$e.id -eq $eid) {
             $e | Add-Member -NotePropertyName hid -NotePropertyValue $hid -Force
             $eqJ = H-Equip $e
           }
@@ -6151,13 +6223,15 @@ $script:handler = {
         } else {
           if ([int]$aw.n -ge @($cc.normalConsumes).Count) { $fail = 'str_max_level' } else { $need = @($cc.normalConsumes)[[int]$aw.n] }
         }
-        if (-not $fail -and $need) { foreach ($p in $need.PSObject.Properties) { if ((H-BagGet $st.items $p.Name) -lt [int]$p.Value) { $fail = 'str_rendu_money_not_enough' } } }
+        # ID1469 has no row in the client item config (the 1466..1470 block is a hole in the
+        # shipped data), so it can never be owned and would block perfect awakening forever.
+        if (-not $fail -and $need) { foreach ($p in $need.PSObject.Properties) { if ([string]$p.Name -eq 'ID1469') { continue }; if ((H-BagGet $st.items $p.Name) -lt [int]$p.Value) { $fail = 'str_rendu_money_not_enough' } } }
         if ($fail) {
           $resp = '{"success":false,"reason":"' + $fail + '"' + $tail
           H-Log "awake hid=$hid $u refused: $fail (n=$($aw.n) p=$($aw.p))"
         } else {
           $ui = @()
-          if ($need) { foreach ($p in $need.PSObject.Properties) { $left = H-BagSpend $st.items $p.Name ([int]$p.Value); $ui += ('{"tid":"' + $p.Name + '","count":' + $left + '}') } }
+          if ($need) { foreach ($p in $need.PSObject.Properties) { if ([string]$p.Name -eq 'ID1469') { continue }; $left = H-BagSpend $st.items $p.Name ([int]$p.Value); $ui += ('{"tid":"' + $p.Name + '","count":' + $left + '}') } }
           if ($u -eq 'perfect') { $aw.p = [int]$aw.p + 1 } else { $aw.n = [int]$aw.n + 1 }
           H-Save $st
           $hj = H-HeroAny $st $hid
