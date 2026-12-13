@@ -11,6 +11,7 @@
 param(
   [string]$Dev = "",
   [int]$ServerPort = 8081,
+  [switch]$UseAdbReverse,
   [string]$GamePkg = "com.wxqzmhscb.mly"
 )
 $ErrorActionPreference = 'Continue'
@@ -53,24 +54,39 @@ if ($state -notmatch 'device') { "ERROR: $Dev is not ready ($state)"; exit 1 }
 Start-Sleep -Seconds 3
 & $adb -s $Dev wait-for-device | Out-Null
 
-# 2) hosts mapping: the fake server answers on this PC, the game insists on its own domains
+# 2) hosts mapping: the fake server answers on this PC, the game insists on its own domains.
+#    Default target is this PC's LAN address (real ip:port); -UseAdbReverse keeps the old tunnel.
+$lanIp = ''
+try {
+  $rt = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop | Sort-Object RouteMetric | Select-Object -First 1
+  $lanIp = @(Get-NetIPAddress -AddressFamily IPv4 -InterfaceIndex $rt.InterfaceIndex -ErrorAction Stop | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' } | Select-Object -First 1)[0].IPAddress
+} catch {}
+if (-not $lanIp) { $lanIp = '127.0.0.1' }
+if ($UseAdbReverse) { $lanIp = '127.0.0.1' }
+"host target: $lanIp"
 $hostsNow = (& $adb -s $Dev shell cat /system/etc/hosts) -join "`n"
-if ($hostsNow -notmatch 'btq14\.jianguogame\.com') {
-  & $adb -s $Dev shell "printf '127.0.0.1 localhost\n::1 ip6-localhost\n127.0.0.1 game.btq14.jianguogame.com\n127.0.0.1 game.btq16.jianguogame.com\n127.0.0.1 game.btq15.jianguogame.com\n' > /data/local/tmp/hosts; mount --bind /data/local/tmp/hosts /system/etc/hosts" | Out-Null
+if ($hostsNow -notmatch 'btq14\.jianguogame\.com' -or $hostsNow -notmatch [regex]::Escape($lanIp)) {
+  $hl = '127.0.0.1 localhost\n::1 ip6-localhost\n' + $lanIp + ' game.btq14.jianguogame.com\n' + $lanIp + ' game.btq16.jianguogame.com\n' + $lanIp + ' game.btq15.jianguogame.com\n'
+  & $adb -s $Dev shell ("printf '" + $hl + "' > /data/local/tmp/hosts; mount --bind /data/local/tmp/hosts /system/etc/hosts") | Out-Null
 }
 $hostsNow = (& $adb -s $Dev shell cat /system/etc/hosts) -join "`n"
-if ($hostsNow -match 'btq14\.jianguogame\.com') { "hosts     : OK (game domains -> 127.0.0.1)" }
+if ($hostsNow -match 'btq14\.jianguogame\.com') { "hosts     : OK (game domains -> $lanIp)" }
 else { "hosts     : FAILED - adbd is not root, the game cannot resolve its server" }
 
-# 3) adb reverse: device -> this PC. 8081 is the game protocol, 80 is the http/gateway port.
-& $adb -s $Dev reverse tcp:8081 "tcp:$ServerPort" | Out-Null
-& $adb -s $Dev reverse tcp:80 tcp:8080 | Out-Null
-$rev = (& $adb -s $Dev reverse --list) -join "`n"
-if ($rev -match 'tcp:8081') { "reverse   : OK" } else { "reverse   : FAILED" }
+# 3) transport: direct ip:port by default; adb reverse only on request
+if ($UseAdbReverse) {
+  & $adb -s $Dev reverse tcp:8081 "tcp:$ServerPort" | Out-Null
+  & $adb -s $Dev reverse tcp:80 tcp:8080 | Out-Null
+  $rev = (& $adb -s $Dev reverse --list) -join "`n"
+  if ($rev -match 'tcp:8081') { "reverse   : OK" } else { "reverse   : FAILED" }
+} else {
+  & $adb -s $Dev reverse --remove-all | Out-Null
+  "reverse   : none (direct ip:port)"
+}
 
 # 4) prove it end to end from inside the emulator
-$probe = (& $adb -s $Dev shell "toybox nc -w 3 127.0.0.1 $ServerPort < /dev/null; echo rc=`$?") -join ' '
-if ($probe -match 'rc=0') { "reachable : OK (device -> 127.0.0.1:$ServerPort)" }
+$probe = (& $adb -s $Dev shell ("toybox nc -w 3 " + $lanIp + " $ServerPort < /dev/null; echo rc=`$?")) -join ' '
+if ($probe -match 'rc=0') { "reachable : OK (device -> ${lanIp}:$ServerPort)" }
 else { "reachable : FAILED ($probe)" }
 
 $pk = (& $adb -s $Dev shell "pm list packages $GamePkg" 2>$null) -join ''

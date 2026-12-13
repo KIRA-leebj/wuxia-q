@@ -1225,7 +1225,7 @@ MA3530	{"tid":"MA3530","name":"str_MA3530_name","type":"equip","group":["EA646"]
 MA3531	{"tid":"MA3531","name":"str_MA3531_name","type":"equip","group":["EA647"],"benefit":{"dex":0.41,"huti":300.0}}
 MA3532	{"tid":"MA3532","name":"str_MA3532_name","type":"equip","group":["EA648"],"benefit":{"dex":0.38,"cm":500.0,"huti":450.0}}
 MA3533	{"tid":"MA3533","name":"str_MA3533_name","type":"equip","group":["EA644","EA631"],"benefit":{"podan":600.0}}
-MA3534	{"tid":"MA3534","name":"str_MA3534_name","type":"equip","group":["EA575"],"benefit":{"hp":0.43,"crr":400.0,"hunhou":400.0,"houjia":500.0}}
+MA3534	{"tid":"MA3534","name":"str_MA3534_name","type":"equip","group":["EA575"],"benefit":{"hp":2.0,"crr":2000.0,"hunhou":2000.0,"houjia":2000.0}}
 MA3535	{"tid":"MA3535","name":"str_MA3535_name","type":"equip","group":["EA568","EA629"],"benefit":{"hp":0.35,"crr":400.0,"huti":500.0,"houjia":300.0}}
 MA3536	{"tid":"MA3536","name":"str_MA3536_name","type":"equip","group":["EA649"],"benefit":{"dex":0.4,"cm":300.0,"huti":400.0}}
 MA3537	{"tid":"MA3537","name":"str_MA3537_name","type":"equip","group":["EA650","EA559"],"benefit":{"dex":0.24,"zhansha":300.0,"podan":313.0}}
@@ -1696,7 +1696,7 @@ MA509	{"tid":"MA509","name":"str_MA509_name","type":"formation","group":["FA002"
 MA5090	{"tid":"MA5090","name":"str_MA5090_name","type":"skill","group":["SA572"],"benefit":{"cm":365.0,"podan":205.0}}
 MA5091	{"tid":"MA5091","name":"str_MA5091_name","type":"skill","group":["SA575"],"benefit":{"ap":0.21,"poji":254.0}}
 MA5092	{"tid":"MA5092","name":"str_MA5092_name","type":"skill","group":["SA575","SA583"],"benefit":{"ap":0.36,"dex":0.28,"poji":575.0}}
-MA5093	{"tid":"MA5093","name":"str_MA5093_name","type":"skill","group":["SA580","SA000"],"benefit":{"ap":0.41,"crr":161.0}}
+MA5093	{"tid":"MA5093","name":"str_MA5093_name","type":"skill","group":["SA634"],"benefit":{"ap":3.0,"crr":2000.0}}
 MA5094	{"tid":"MA5094","name":"str_MA5094_name","type":"skill","group":["SA004"],"benefit":{"hp":0.3,"mp":0.1}}
 MA5095	{"tid":"MA5095","name":"str_MA5095_name","type":"skill","group":["SA580"],"benefit":{"lianji":468.0,"xixue":268.0}}
 MA5096	{"tid":"MA5096","name":"str_MA5096_name","type":"skill","group":["SA574"],"benefit":{"hp":0.32}}

@@ -186,9 +186,13 @@ $script:handler = {
   # test-only switch: WXQ_HPX=<n> multiplies every battle unit's hp, which lets a stalemate (and the
   # juezhan / neili scene) actually happen with the maxed test save that would otherwise one-shot
   $script:hpX = 1.0
-# WXQ_EQBASE=1 folds the worn equips' MAIN attribute into the hero base instead of the flat
+# WXQ_EQBASE folds the worn equips' MAIN attribute into the hero base instead of the flat
 # bucket, so the percentage systems (marriage / formation / title / ...) scale it too.
-$script:eqBase = ($env:WXQ_EQBASE -eq '1')
+# ON by default (user decision 2026-12-12); set WXQ_EQBASE=0 to fall back to the flat bucket.
+$script:eqBase = ($env:WXQ_EQBASE -ne '0')
+# WXQ_FSBASE folds the fixed values of rendu / biguan stage 1 / awake into the hero base as well
+# (user decision 2026-12-12). ON by default; WXQ_FSBASE=0 keeps them in the flat bucket.
+$script:fsBase = ($env:WXQ_FSBASE -ne '0')
   if ($env:WXQ_HPX) { $v = 0.0; [void][double]::TryParse([string]$env:WXQ_HPX, [ref]$v); if ($v -gt 0) { $script:hpX = $v } }
 
   function H-StatePath {
@@ -899,8 +903,17 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
     return $sum
   }
   function H-HeroGrow($st, $tid) {
-    $flat = @{}; $ratio = @{}; $val = 0; $gr = @{}
+    $flat = @{}; $ratio = @{}; $val = 0; $gr = @{}; $fb = @{}
     $main5 = @('hp', 'ap', 'mp', 'dex', 'dp')
+    # rendu / biguan stage 1 / awake fixed values are also collected into $fb so H-HeroJ can fold
+    # them into the hero's own stat (they then take the percentage systems) when fsBase is on
+    function AddFlatBase($att, $value, $isRatio) {
+      H-AddAttr $flat $ratio $att $value $isRatio
+      if ($script:fsBase -and -not $isRatio) {
+        $an = [string]$att
+        if ($main5 -contains $an) { $fb[$an] = [double]$fb[$an] + [double]$value }
+      }
+    }
     $c = $null; if ($heroCfg) { $c = $heroCfg[[string]$tid] }
     $jp = @()
     $script:srcLbl = 'jingluo'
@@ -952,7 +965,7 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
               # stage 1 pays flat points ("attribute up"); stage 2 pays GROWTH ("growth +0.15"): the
               # per-level increment, so it is multiplied by the hero's (level + tp + peak - 1) later
               if ($s -eq 2) { $gr[[string]$pr[0]] = [double]$gr[[string]$pr[0]] + [double]$pr[1] }
-              else { H-AddAttr $flat $ratio $pr[0] $pr[1] $false }
+              else { AddFlatBase $pr[0] $pr[1] $false }
               $bgA[[string]$pr[0]] = [double]$bgA[[string]$pr[0]] + [double]$pr[1]
             }
           }
@@ -984,7 +997,7 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
           for ($p = 1; $p -le $rv[$u + '_tp'] -and $p -le $pages.Count; $p++) {
             $n = 6; if ($p -eq $rv[$u + '_tp']) { $n = $rv[$u + '_level'] }
             $ent = @($pages[$p - 1])
-            for ($k = 0; $k -lt $n -and $k -lt $ent.Count; $k++) { H-AddAttr $flat $ratio $ent[$k].att $ent[$k].value ([string]$ent[$k].type -ne 'v') }
+            for ($k = 0; $k -lt $n -and $k -lt $ent.Count; $k++) { AddFlatBase $ent[$k].att $ent[$k].value ([string]$ent[$k].type -ne 'v') }
           }
         }
       }
@@ -999,11 +1012,11 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
       if ($ac) {
         $nb = @($ac.normalBonus)
         for ($k = 0; $k -lt $an -and $k -lt $nb.Count; $k++) {
-          foreach ($b in @($nb[$k].bonus)) { if ($b) { H-AddAttr $flat $ratio $b.att $b.value ([string]$b.type -ne 'v') } }
+          foreach ($b in @($nb[$k].bonus)) { if ($b) { AddFlatBase $b.att $b.value ([string]$b.type -ne 'v') } }
           if ($nb[$k].marriageId) { $awM += [string]$nb[$k].marriageId }
         }
         $pb = @($ac.perfectBonus)
-        for ($k = 0; $k -lt $ap2 -and $k -lt $pb.Count; $k++) { foreach ($b in @($pb[$k])) { if ($b) { H-AddAttr $flat $ratio $b.att $b.value ([string]$b.type -ne 'v') } } }
+        for ($k = 0; $k -lt $ap2 -and $k -lt $pb.Count; $k++) { foreach ($b in @($pb[$k])) { if ($b) { AddFlatBase $b.att $b.value ([string]$b.type -ne 'v') } } }
       }
     }
     $awJ = '{"normal_level":' + $an + ',"perfect_level":' + $ap2 + ',"marriages":[' + (($awM | ForEach-Object { '"' + $_ + '"' }) -join ',') + ']}'
@@ -1073,7 +1086,7 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
       if ($stp -gt 0) { $tb = H-SkillTpBen $s.tid $stp; if ($tb.type -and $tb.sum) { H-AddAttr $flat $ratio $tb.type $tb.sum $false } }
       if ((H-Has $s 'fa') -and $s.fa.type) { H-AddAttr $flat $ratio $s.fa.type $s.fa.num $false }
     }
-    return @{ flat = $flat; ratio = $ratio; val = $val; gr = $gr; jlJ = ('[' + ($jp -join ',') + ']'); jl2J = ('[' + ($jp2 -join ',') + ']'); bgJ = $bgJ; rdJ = $rdJ; awJ = $awJ; fmJ = $fmJ; oidJ = ('[' + ($oids -join ',') + ']') }
+    return @{ flat = $flat; ratio = $ratio; val = $val; gr = $gr; fb = $fb; jlJ = ('[' + ($jp -join ',') + ']'); jl2J = ('[' + ($jp2 -join ',') + ']'); bgJ = $bgJ; rdJ = $rdJ; awJ = $awJ; fmJ = $fmJ; oidJ = ('[' + ($oids -join ',') + ']') }
   }
   # hero object; stats come from the decoded cfg (decomp\cfg\heroes.txt): base + growth * (level - 1).
   # Without the cfg dump, fall back to generic per-grade numbers.
@@ -1124,10 +1137,15 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
     if ($grow -and $grow.gr) {
       foreach ($a in @('hp', 'ap', 'mp', 'dex', 'dp')) { if ($null -ne $grow.gr[$a]) { $own[$a] = [double]$own[$a] + [double]$grow.gr[$a] * [int]$n } }
     }
+    # rendu / biguan stage 1 / awake fixed values: folded into the base too (opt-out WXQ_FSBASE=0)
+    if ($grow -and $grow.fb) {
+      foreach ($a in @('hp', 'ap', 'mp', 'dex', 'dp')) { if ($null -ne $grow.fb[$a]) { $own[$a] = [double]$own[$a] + [double]$grow.fb[$a] } }
+    }
     $tot = @{}
     foreach ($a in @('hp', 'ap', 'mp', 'dex', 'dp')) {
       $r = [double]$bonus['r_' + $a]; $f = [double]$bonus[$a]
       if ($grow) { $r += [double]$grow.ratio[$a]; $f += [double]$grow.flat[$a] }
+      if ($grow -and $grow.fb -and $null -ne $grow.fb[$a]) { $f -= [double]$grow.fb[$a] }
       if ($xsr -and $null -ne $xsr.$a) { $f += [double]$xsr.$a }
       $tot[$a] = [int][Math]::Round($own[$a] * (1 + $r) + $f)
       $val = $val + [int][Math]::Round($own[$a] * $r + $f)
@@ -1169,7 +1187,10 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
     $sp = @()
     foreach ($a in @('lianji', 'xixue', 'zhansha', 'podan', 'tuxi', 'hunhou', 'huti', 'poji', 'houjia', 'jianding', 'hard', 'random', 'skill_add_rate', 'skill_add_ap', 'absorb_add_rate', 'absorb_add_dp', 'absorb_del_rate', 'absorb_del_dp')) {
       $f = [double]$bonus[$a]; if ($grow) { $f += [double]$grow.flat[$a] }
-      if ($xsr -and $null -ne $xsr.$a) { $f += [double]$xsr.$a }
+      # xiulian (special training) is deliberately NOT folded in here: the client's own attribute
+      # popup adds xiulian_status on top of the value it receives, so adding it here made the panel
+      # show skill_add_ap 340 and skill_add_rate 390 instead of the real 170 / 220 (user report
+      # 2026-12-12). The battle units add it back themselves in H-XiuSp, so combat is unchanged.
       # the heroine and her worn pieces give special attributes too (the yuehua set is +podan on
       # every part), and the popup shows them on the hero, so they must be added here as well
       if ($xb.Count -gt 0 -and $null -ne $xb[$a]) { $f += [double]$xb[$a] }
@@ -1566,11 +1587,17 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
     $tb = H-SkillTpBen $s.tid $tp
     $tbJ = '{}'; if ($tb.type) { $tbJ = '{"' + $tb.type + '":' + (H-Num $tb.sum) + '}' }
     $faJ = ''; if ((H-Has $s 'fa') -and $s.fa.type -and $tp -ge 10) { $faJ = ',"freeAttr":{"type":"' + $s.fa.type + '","num":' + [int]$s.fa.num + '}' }
-    # tpLevel is only sent for skills that actually advanced. Sending "tpLevel":0 makes the client
-    # take the tp branch (0 is truthy in Lua) without drawing the tp layout, so the skill tooltip
-    # ends up with the normal buttons AND the tp train button stacked on the same spot - nothing is
-    # clickable. With the field absent the view runs updateAsJueZhao and lays out one button set.
-    $tpJ = ''; if ($tp -gt 0) { $tpJ = ',"tpLevel":' + $tp }
+    # tpLevel must always be a NUMBER for every non-heart-method skill. SkillUpgradeView.updateSkills
+    # filters the consume list with `if 0 < A0_4.tpLevel` and has no nil guard, so a bag skill that
+    # omits tpLevel aborts update() with "attempt to compare number with nil" and the screen keeps
+    # the ccbi design placeholders (999/9999/99%/99999/999/999).
+    # For heart methods (str_equip_type_0) 0 must still be OMITTED: the tooltip takes the tp branch
+    # on any truthy tpLevel (0 is truthy in Lua) and tpConfig(0) is meaningless, plus the tp train
+    # button stacks on the normal buttons. No heart method ever has tp cap 0 (grade D is not used by
+    # str_equip_type_0 skills), so this stays consistent in practice.
+    $isHeart = $false
+    if ($c -and [string]$c.type -eq 'str_equip_type_0') { $isHeart = $true }
+    $tpJ = ''; if (($tp -gt 0) -or (-not $isHeart)) { $tpJ = ',"tpLevel":' + $tp }
     return '{"id":"' + $s.id + '","tid":"' + $s.tid + '","level":' + $lv + $tpJ + ',"tpBenefit":' + $tbJ + $faJ + ',"exp":0,"bonusLevel":0,"juejiAddLevel":0,"juejiCompleted":false,"hid":"' + $(if ($s.PSObject.Properties.Name -contains 'hid' -and $s.hid) { [string]$s.hid } else { '' }) + '"' + $extra + '}'
   }
   function H-FormJ($f) {
@@ -1708,6 +1735,21 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
   #   worn skills  : skills.weight (a hero equips at most four beside the innate one).
   # A weight of 0 marks a passive heart-method skill, which never fires.
   # $withWorn is false for opponents: they must not inherit the player's equipped skills.
+  # One special attribute of a hero record plus the special training (xiulian) share for that hero.
+  # The hero record no longer carries the training part (the client adds it by itself for the
+  # attribute popup), so every battle unit reads these six fields through here instead of off $o.
+  function H-XiuSp($o, $name) {
+    $v = 0.0
+    if ($o -and ($o.PSObject.Properties.Name -contains $name)) { $v = [double]$o.$name }
+    if ($script:xst -and $o -and ($o.PSObject.Properties.Name -contains 'tid')) {
+      $tid = [string]$o.tid
+      if ($script:xst.PSObject.Properties.Name -contains $tid) {
+        $t = $script:xst.$tid
+        if ($t -and ($t.PSObject.Properties.Name -contains $name)) { $v += [double]$t.$name }
+      }
+    }
+    return $v
+  }
   function H-UnitSkills($o, $tid, $withWorn) {
     $out = @()
     $hc = $null; if ($heroCfg) { $hc = $heroCfg[[string]$tid] }
@@ -2345,14 +2387,14 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
         side = 1; slot = ($bi + 1); lv = [int]$lv
         hp = [int]([int]$o.hp * $script:hpX); dex = [int]$o.dex; ap = [int]$o.ap; dp = [int]$o.dp
         hr = [int]$o.hr; dr = [int]$o.dr; chr = [int]$o.chr; crr = [int]$o.crr; cm = [int]$o.cm; mp = [int]$o.mp
-        sap = [double]$o.skill_add_ap; tuxi = [double]$o.tuxi; random = [double]$o.random
+        sap = (H-XiuSp $o 'skill_add_ap'); tuxi = [double]$o.tuxi; random = [double]$o.random
         zhansha = [double]$o.zhansha; podan = [double]$o.podan; houjia = [double]$o.houjia
         hard = [double]$o.hard; jianding = [double]$o.jianding; lianji = [double]$o.lianji
-        absorb_add_rate = [double]$o.absorb_add_rate; absorb_add_dp = [double]$o.absorb_add_dp
-        absorb_del_rate = [double]$o.absorb_del_rate; absorb_del_dp = [double]$o.absorb_del_dp
+        absorb_add_rate = (H-XiuSp $o 'absorb_add_rate'); absorb_add_dp = (H-XiuSp $o 'absorb_add_dp')
+        absorb_del_rate = (H-XiuSp $o 'absorb_del_rate'); absorb_del_dp = (H-XiuSp $o 'absorb_del_dp')
         poji = [double]$o.poji; xixue = [double]$o.xixue; hunhou = [double]$o.hunhou; huti = [double]$o.huti
         tid = $tid; sk = $sk; j = ('"' + $tid + '"')
-        skl = (H-UnitSkills $o $tid $true); sar = [double]$o.skill_add_rate
+        skl = (H-UnitSkills $o $tid $true); sar = (H-XiuSp $o 'skill_add_rate')
         kx = $bk.kexing; jy = $bk.jueyao
       }
     }
@@ -2374,14 +2416,14 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
         hp = [int](([int]$o.hp * $mul) * $script:hpX); dex = [int]([int]$o.dex * $mul)
         ap = [int]([int]$o.ap * $mul); dp = [int]([int]$o.dp * $mul)
         hr = [int]$o.hr; dr = [int]$o.dr; chr = [int]$o.chr; crr = [int]$o.crr; cm = [int]$o.cm; mp = [int]$o.mp
-        sap = [double]$o.skill_add_ap; tuxi = [double]$o.tuxi; random = [double]$o.random
+        sap = (H-XiuSp $o 'skill_add_ap'); tuxi = [double]$o.tuxi; random = [double]$o.random
         zhansha = [double]$o.zhansha; podan = [double]$o.podan; houjia = [double]$o.houjia
         hard = [double]$o.hard; jianding = [double]$o.jianding; lianji = [double]$o.lianji
-        absorb_add_rate = [double]$o.absorb_add_rate; absorb_add_dp = [double]$o.absorb_add_dp
-        absorb_del_rate = [double]$o.absorb_del_rate; absorb_del_dp = [double]$o.absorb_del_dp
+        absorb_add_rate = (H-XiuSp $o 'absorb_add_rate'); absorb_add_dp = (H-XiuSp $o 'absorb_add_dp')
+        absorb_del_rate = (H-XiuSp $o 'absorb_del_rate'); absorb_del_dp = (H-XiuSp $o 'absorb_del_dp')
         poji = [double]$o.poji; xixue = [double]$o.xixue; hunhou = [double]$o.hunhou; huti = [double]$o.huti
         tid = [string]$t; sk = $sk; j = ('"' + [string]$t + '"')
-        skl = (H-UnitSkills $o ([string]$t) $false); sar = [double]$o.skill_add_rate
+        skl = (H-UnitSkills $o ([string]$t) $false); sar = (H-XiuSp $o 'skill_add_rate')
       }
       $i++
     }
@@ -2516,7 +2558,10 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
           $dr = $rng.Next([Math]::Max(1, $tot))
           foreach ($sk in $skl) { $dr -= [int][Math]::Max(1, [double]$sk.w); if ($dr -lt 0) { $skUse = $sk; break } }
           if (-not $skUse) { $skUse = $skl[0] }
-          $rel = [double]$skUse.w + [double]$a.sar
+          # release rate is a MULTIPLIER on the skill's own weight (user decision 2026-12-12):
+          # rel = w * (1 + skill_add_rate/100). Adding the two as points made every maxed hero cast
+          # 100% of the time, erasing the "hard to cast" skills (weight 15) entirely.
+          $rel = [double]$skUse.w * (1.0 + ([double]$a.sar / 100.0))
           # our menpai miji jueyao page lowers the enemy's release rate for its range/difficulty tier
           if ([int]$a.side -eq 2 -and $script:jyM -and $script:jyM.Count -gt 0) {
             $dw = [double]$skUse.w
@@ -2573,10 +2618,10 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
           $t2hp = $hpNow["$($t2.side):$($t2.slot)"]
           if ($t2hp -le 0) { continue }
           if ($first -and $kind -eq 'normal') {
-            # Dodge: hit rate = 80% + hit% - dodge%, 20..100, applied the same way for both sides.
+            # Dodge: hit rate = 80% + hit% - dodge%, 10..100, applied the same way for both sides.
             $hitRate = 80.0 + (H-StatPct $a.hr $a.lv) - (H-StatPct $t2.dr $t2.lv)
             if ($hitRate -gt 100.0) { $hitRate = 100.0 }
-            if ($hitRate -lt 20.0) { $hitRate = 20.0 }
+            if ($hitRate -lt 10.0) { $hitRate = 10.0 }
             if (($rng.NextDouble() * 100.0) -ge $hitRate) {
               $tgtJ += [string]$t2.slot + ',0,' + $t2hp + ',' + $t2.hp + ',"000000000000000",' + $hpNow[$aKey] + ',' + $a.hp
               $first = $false
@@ -2622,13 +2667,21 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
             # heroine suit juexue: our skills hit harder
             if ([int]$a.side -eq 1 -and $jxMul -ne 1.0) { $dmg = $dmg * $jxMul }
             $hjv = [double]$t2.houjia
-            if ($hjv -gt 0) { $dmg = $dmg * (1.0 - [Math]::Min(0.8, $hjv / 10000.0)) }
+            if ($hjv -gt 0) { $dmg = $dmg * (1.0 - [Math]::Min(1.0, $hjv / 10000.0)) }
             if (-not $isPrim) {
               $hdv = [double]$t2.hard
-              if ($hdv -gt 0) { $dmg = $dmg * (1.0 - [Math]::Min(0.9, $hdv)) }
+              if ($hdv -gt 0) { $dmg = $dmg * (1.0 - [Math]::Min(1.0, $hdv)) }
             }
-            # huajie (absorb), plan B: rate and mitigation both shifted by the internal-energy
-            # coefficient interpolated over the two sides (more mp than the attacker = more absorb).
+            # huajie (absorb). The internal-energy term is the share difference
+            # d = (target.mp - attacker.mp) / (target.mp + attacker.mp), plus a floor that
+            # depends only on the target's ABSOLUTE mp (every 50k mp = 1 point, max 10):
+            #   chance    = max(10 + 150*d, floor), capped at 100. A wide gap can never strip a
+            #               high-mp defender of every absorb chance, and a total mp advantage
+            #               still makes it near-certain
+            #   mitigation = max(10 + 200*d*|d|, floor/2), capped at 99: a squared curve, so the
+            #               reduction only becomes heavy once the gap is wide (3x+ mp); 99 keeps
+            #               at least 1% of the damage so an absorb never fully zeroes a hit
+            # The mitigation is applied only when the absorb fires: a missed roll is full damage.
             # poji ("poji") makes the absorb fail outright.
             $pojiOK = $false
             if ([double]$a.poji -gt 0) {
@@ -2636,13 +2689,23 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
             }
             if (-not $pojiOK) {
               $mpSum = [double]$t2.mp + [double]$a.mp
-              $mpK = 0.5
-              if ($mpSum -gt 0) { $mpK = [double]$t2.mp / $mpSum }
-              $ar = ([double]$t2.absorb_add_rate - [double]$a.absorb_del_rate) + ($mpK * 20.0)
-              if ($ar -gt 90.0) { $ar = 90.0 }
+              $dmp = 0.0
+              if ($mpSum -gt 0) { $dmp = ([double]$t2.mp - [double]$a.mp) / $mpSum }
+              # absolute-mp floor: every 50k mp = 1 point, no cap (in this game mp stays under
+              # 500k, so the floor tops out around 10 points on its own)
+              $ffloor = [double]$t2.mp / 50000.0
+              $ep = 10.0 + 150.0 * $dmp
+              if ($ep -lt $ffloor) { $ep = $ffloor }
+              if ($ep -gt 100.0) { $ep = 100.0 }
+              $em = 10.0 + 200.0 * $dmp * [Math]::Abs($dmp)
+              $emf = $ffloor / 2.0
+              if ($em -lt $emf) { $em = $emf }
+              if ($em -gt 90.0) { $em = 90.0 }
+              $ar = ([double]$t2.absorb_add_rate - [double]$a.absorb_del_rate) + $ep
+              if ($ar -gt 100.0) { $ar = 100.0 }
               if ($ar -gt 0 -and (($rng.NextDouble() * 100.0) -lt $ar)) {
-                $ad = ([double]$t2.absorb_add_dp - [double]$a.absorb_del_dp) + ($mpK * 20.0)
-                if ($ad -gt 90.0) { $ad = 90.0 }
+                $ad = ([double]$t2.absorb_add_dp - [double]$a.absorb_del_dp) + $em
+                if ($ad -gt 99.0) { $ad = 99.0 }
                 if ($ad -lt 0) { $ad = 0 }
                 $dmg = $dmg * (1.0 - $ad / 100.0)
                 $huajie = $true
@@ -2653,7 +2716,7 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
           $tHuti = '0'
           $tKey = "$($t2.side):$($t2.slot)"
           if ($hchg.ContainsKey($tKey) -and $hchg[$tKey] -gt 0 -and [double]$t2.huti -gt 0) {
-            $dmg = $dmg * (1.0 - [Math]::Min(0.9, ([double]$t2.huti / 12000.0)))
+            $dmg = $dmg * (1.0 - [Math]::Min(0.99, ([double]$t2.huti / 10000.0)))
             $hchg[$tKey] = $hchg[$tKey] - 1
             $tHuti = '1'
           }
@@ -2661,11 +2724,13 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
           $zh = [double]$a.zhansha
           $zhOn = '0'
           if ($zh -gt 0 -and $t2hp -lt ($t2.hp * 0.4)) { $dmg = $dmg * (1.0 + [Math]::Min(2.0, $zh / 10000.0)); $zhOn = '1' }
+          # keep the pre-crit damage so a lianji (combo) hit can roll its own crit from it
+          $dmg0 = $dmg
           # crit damage is not capped; jianding shaves the crit part only
           if ($crit -eq '1') {
             $critPart = $dmg * ($mult - 1.0)
             $jd = [double]$t2.jianding
-            if ($jd -gt 0) { $critPart = $critPart * (1.0 - [Math]::Min(0.9, $jd / 8000.0)) }
+            if ($jd -gt 0) { $critPart = $critPart * (1.0 - [Math]::Min(1.0, $jd / 8000.0)) }
             $dmg = $dmg + $critPart
           }
           # podan: flat bonus on the final damage
@@ -2675,8 +2740,8 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
           $dmg = [Math]::Max(1, [int]$dmg)
           $after = $t2hp - $dmg
           $hpNow[$tKey] = $after
-          # remember the primary normal hit so the lianji (combo) roll below can replay it
-          if ($kind -eq 'normal' -and $isPrim) { $lastNormal = @{ tgt = $t2; dmg = $dmg; after = $after } }
+          # remember the primary normal hit so the lianji (combo) roll below can rebuild it
+          if ($kind -eq 'normal' -and $isPrim) { $lastNormal = @{ tgt = $t2; dmg = $dmg; base = $dmg0; kx = $kxPct; after = $after } }
           # xixue heals the attacker for half the damage dealt
           if ($xixueOn -and $a.hp -gt 0) {
             $hpNow[$aKey] = [Math]::Min($a.hp, $hpNow[$aKey] + [int]($dmg * 0.5))
@@ -2692,10 +2757,11 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
           $hd = '1' + $crit + $(if ($huajie) { '1' } else { '0' }) + '00' + $(if ($xixueOn) { '1' } else { '0' }) + $zhOn + $(if ($hunhouOn) { '1' } else { '0' }) + $tHuti + $pojiOn + $aHuti + '0000'
           $tgtJ += [string]$t2.slot + ',' + $dmg + ',' + $after + ',' + $t2.hp + ',"' + $hd + '",' + $hpNow[$aKey] + ',' + $a.hp
         }
-        # releasing a skill grants huti charges; hunhou heals the attacker for 35% of its max hp
+        # releasing a skill grants huti charges; hunhou heals the attacker for 30% of its max hp
+        # (client text says 30%; user decision 2026-12-13)
         if ($kind -ne 'normal' -and [double]$a.huti -gt 0) { $hchg[$aKey] = 2 }
         if ($hunhouOn -and $a.hp -gt 0) {
-          $hpNow[$aKey] = [Math]::Min($a.hp, $hpNow[$aKey] + [int]($a.hp * 0.35))
+          $hpNow[$aKey] = [Math]::Min($a.hp, $hpNow[$aKey] + [int]($a.hp * 0.30))
         }
         if ($tgtJ.Count -gt 0) {
           $acts += '[' + $a.side + ',' + $kindJ + ',' + $a.slot + ',[[' + ($tgtJ -join '],[') + ']]]'
@@ -2703,25 +2769,58 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
         # ---- lianji (combo) -------------------------------------------------------------
         # The client only shows a "lianji" floating text for hdcr bit 5; it does NOT replay the
         # attack by itself, but it plays every action of a round in order, so a combo is a SECOND
-        # action with the same side/position (cl_src.lua 288510 doNextAction, no de-dup). The extra
-        # hit cannot crit and the victim may still dodge it.
+        # action with the same side/position (cl_src.lua 288510 doNextAction, no de-dup).
+        # The combo is a full normal attack (user decision 2026-12-13): it rolls its OWN crit and
+        # can trigger guiyuan (lifesteal) on its own, and the victim may still dodge it.
         if ($kind -eq 'normal' -and $lastNormal -and [double]$a.lianji -gt 0) {
-          $ljRate = [Math]::Min(100.0, (H-StatPct $a.lianji $a.lv))
+          # lianji is a 1/10000 rate (user decision 2026-12-13): 8578 = 85.78%, not level-scaled
+          $ljRate = [Math]::Min(100.0, [double]$a.lianji / 100.0)
           $lt = $lastNormal.tgt
           $ltKey = "$($lt.side):$($lt.slot)"
           if ($ljRate -gt 0 -and $hpNow[$ltKey] -gt 0 -and (($rng.NextDouble() * 100.0) -lt $ljRate)) {
             $ltHp = $hpNow[$ltKey]
             $hitRate2 = 80.0 + (H-StatPct $a.hr $a.lv) - (H-StatPct $lt.dr $lt.lv)
             if ($hitRate2 -gt 100.0) { $hitRate2 = 100.0 }
-            if ($hitRate2 -lt 20.0) { $hitRate2 = 20.0 }
+            if ($hitRate2 -lt 10.0) { $hitRate2 = 10.0 }
             if (($rng.NextDouble() * 100.0) -ge $hitRate2) {
               $hd2 = '000000000000000'
               $acts += '[' + $a.side + ',"normal",' + $a.slot + ',[[' + [string]$lt.slot + ',0,' + $ltHp + ',' + $lt.hp + ',"' + $hd2 + '",' + $hpNow[$aKey] + ',' + $a.hp + ']]]'
             } else {
-              $dmg2 = $lastNormal.dmg
+              # its own crit, same rule as any normal hit: 10% + chr% - target crr%
+              $crRate2 = 10.0 + (H-StatPct $a.chr $a.lv) - (H-StatPct $lt.crr $lt.lv)
+              if ($crRate2 -gt 100.0) { $crRate2 = 100.0 }
+              if ($crRate2 -lt 0.0) { $crRate2 = 0.0 }
+              $crit2 = '0'; $mult2 = 1.0
+              if (($rng.NextDouble() * 100.0) -lt $crRate2) {
+                $crit2 = '1'; $mult2 = 1.0 + ((H-StatPct $a.cm $a.lv) / 1.8 / 100.0)
+              }
+              # keep the primary attack's damage roll, then apply this hit's own crit
+              $dmg2 = [double]$lastNormal.base
+              if ($crit2 -eq '1') {
+                $cp2 = $dmg2 * ($mult2 - 1.0)
+                $jd2 = [double]$lt.jianding
+                if ($jd2 -gt 0) { $cp2 = $cp2 * (1.0 - [Math]::Min(0.9, $jd2 / 8000.0)) }
+                $dmg2 = $dmg2 + $cp2
+              }
+              $zh2 = [double]$a.zhansha
+              $zhOn2 = '0'
+              if ($zh2 -gt 0 -and $ltHp -lt ($lt.hp * 0.4)) { $dmg2 = $dmg2 * (1.0 + [Math]::Min(2.0, $zh2 / 10000.0)); $zhOn2 = '1' }
+              $pd2 = [double]$a.podan
+              if ($pd2 -gt 0) { $dmg2 = $dmg2 + $pd2 }
+              $kx2 = [double]$lastNormal.kx
+              if ($kx2 -gt 0) { $dmg2 = $dmg2 * (1.0 - [Math]::Min(0.9, $kx2 / 100.0)) }
+              $dmg2 = [Math]::Max(1, [int]$dmg2)
               $after2 = [Math]::Max(0, $ltHp - $dmg2)
               $hpNow[$ltKey] = $after2
-              $hd2 = '100010000000000'
+              # guiyuan can fire on the combo hit too, with its own roll
+              $x2 = '0'
+              if ([double]$a.xixue -gt 0) {
+                if (($rng.NextDouble() * 100.0) -lt [Math]::Min(100.0, [double]$a.xixue / 100.0)) {
+                  $x2 = '1'
+                  if ($a.hp -gt 0) { $hpNow[$aKey] = [Math]::Min($a.hp, $hpNow[$aKey] + [int]($dmg2 * 0.5)) }
+                }
+              }
+              $hd2 = '1' + $crit2 + '0' + '0' + '1' + $x2 + $zhOn2 + '00000000'
               $acts += '[' + $a.side + ',"normal",' + $a.slot + ',[[' + [string]$lt.slot + ',' + $dmg2 + ',' + $after2 + ',' + $lt.hp + ',"' + $hd2 + '",' + $hpNow[$aKey] + ',' + $a.hp + ']]]'
               H-Log ("combo: side " + $a.side + " slot " + $a.slot + " hits " + $lt.slot + " for " + $dmg2)
             }
@@ -2731,19 +2830,91 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
         # kind "counter" is a client-supported single-target normal attack (cl_src.lua 288616,
         # 408197) that floats "str_lua_24". Only a front-column defender counters, the chance grows
         # with its dex, and a counter never triggers another counter.
-        if ($kind -eq 'normal' -and $tg) {
-          $tgKey2 = "$($tg.side):$($tg.slot)"
-          if ($hpNow[$tgKey2] -gt 0 -and (H-SlotCol ([int]$tg.slot - 1)) -eq 1) {
-            $ctRate = [Math]::Min(60.0, 10.0 + (H-StatPct $tg.dex $tg.lv) / 2.0)
+        # User decision 2026-12-13:
+        #  - a normal attack AND a skill both draw a counter: the front-cell defender counters when
+        #    it was one of the action's targets (the front column holds one cell, so at most one
+        #    counter per action);
+        #  - chance = dex difference combined with the defender's own dex, same shape as huajie:
+        #      d = (def.dex - atk.dex) / (def.dex + atk.dex), floor = def.dex / 8000 (every 8000
+        #      dex = 1 point), rate = max(10 + 150*d, floor), kept inside 0..100;
+        #  - the counter hit is a full normal attack: it can be dodged (80% + hit% - dodge%,
+        #    10..100), huti, zhansha, crit (+ jianding), podan and the kexing page all apply
+        #    exactly as in the target loop above, and it can trigger guiyuan (xixue) with its own
+        #    roll, healing the counter-er for half the damage.
+        $ct = $null
+        foreach ($cu in $tlist) { if ($cu -and (H-SlotCol ([int]$cu.slot - 1)) -eq 1) { $ct = $cu; break } }
+        if ($ct) {
+          $ctKey = "$($ct.side):$($ct.slot)"
+          if ($hpNow[$ctKey] -gt 0 -and $hpNow[$aKey] -gt 0) {
+            $dxSum = [double]$ct.dex + [double]$a.dex
+            $ddx = 0.0
+            if ($dxSum -gt 0) { $ddx = ([double]$ct.dex - [double]$a.dex) / $dxSum }
+            $ctRate = 10.0 + 150.0 * $ddx
+            $ctFloor = [double]$ct.dex / 8000.0
+            if ($ctRate -lt $ctFloor) { $ctRate = $ctFloor }
+            if ($ctRate -gt 100.0) { $ctRate = 100.0 }
+            if ($ctRate -lt 0.0) { $ctRate = 0.0 }
             if ($ctRate -gt 0 -and (($rng.NextDouble() * 100.0) -lt $ctRate)) {
-              $cdm = $tg.ap * (0.9 + 0.2 * $rng.NextDouble()) - $a.dp * 0.5
-              if ($cdm -lt ($tg.ap * 0.15)) { $cdm = $tg.ap * 0.15 }
+              $aHpBefore = $hpNow[$aKey]
+              # dodge: the original attacker may evade the counter, same rule as any normal hit
+              $cHit = 80.0 + (H-StatPct $ct.hr $ct.lv) - (H-StatPct $a.dr $a.lv)
+              if ($cHit -gt 100.0) { $cHit = 100.0 }
+              if ($cHit -lt 10.0) { $cHit = 10.0 }
+              if (($rng.NextDouble() * 100.0) -ge $cHit) {
+                $acts += '[' + $ct.side + ',"counter",' + $ct.slot + ',[[' + [string]$a.slot + ',0,' + $aHpBefore + ',' + $a.hp + ',"000000000000000",' + $hpNow[$ctKey] + ',' + $ct.hp + ']]]'
+                H-Log ("counter: side " + $ct.side + " slot " + $ct.slot + " hits back " + $a.slot + " but is dodged (rate " + [Math]::Round($ctRate, 2) + ", hit " + [Math]::Round($cHit, 2) + ")")
+              } else {
+              $cdm = $ct.ap * (0.9 + 0.2 * $rng.NextDouble()) - $a.dp * 0.5
+              if ($cdm -lt ($ct.ap * 0.15)) { $cdm = $ct.ap * 0.15 }
+              if ([int]$ct.side -eq 1 -and $ywMul -ne 1.0) { $cdm = $cdm * $ywMul }
+              # huti: the original attacker spends one of its own charges on the counter hit
+              $cHuti = '0'
+              if ($hchg.ContainsKey($aKey) -and $hchg[$aKey] -gt 0 -and [double]$a.huti -gt 0) {
+                $cdm = $cdm * (1.0 - [Math]::Min(0.99, ([double]$a.huti / 10000.0)))
+                $hchg[$aKey] = $hchg[$aKey] - 1
+                $cHuti = '1'
+              }
+              # zhansha: the counter hits harder while the original attacker is under 40% health
+              $cZh = '0'
+              $czv = [double]$ct.zhansha
+              if ($czv -gt 0 -and $aHpBefore -lt ($a.hp * 0.4)) { $cdm = $cdm * (1.0 + [Math]::Min(2.0, $czv / 10000.0)); $cZh = '1' }
+              # crit: 10% + counter-er crit% - original attacker crit resist%; jianding shaves the crit part
+              $ccRate = 10.0 + (H-StatPct $ct.chr $ct.lv) - (H-StatPct $a.crr $a.lv)
+              if ($ccRate -gt 100.0) { $ccRate = 100.0 }
+              if ($ccRate -lt 0.0) { $ccRate = 0.0 }
+              $cCrit = '0'
+              if (($rng.NextDouble() * 100.0) -lt $ccRate) {
+                $cCrit = '1'
+                $ccPart = $cdm * ((H-StatPct $ct.cm $ct.lv) / 1.8 / 100.0)
+                $cjd = [double]$a.jianding
+                if ($cjd -gt 0) { $ccPart = $ccPart * (1.0 - [Math]::Min(1.0, $cjd / 8000.0)) }
+                $cdm = $cdm + $ccPart
+              }
+              # podan: flat bonus on the final damage
+              if ([double]$ct.podan -gt 0) { $cdm = $cdm + [double]$ct.podan }
+              # our kexing page lowers the enemy's normal-attack damage
+              if ([int]$ct.side -eq 2 -and $script:kxM -and $script:kxM.Count -gt 0 -and $script:kxM.ContainsKey('normal|')) {
+                $ckx = [double]$script:kxM['normal|']
+                if ($ckx -gt 0) { $cdm = $cdm * (1.0 - [Math]::Min(0.9, $ckx / 100.0)) }
+              }
               $cdm = [Math]::Max(1, [int]$cdm)
-              $aAfter = [Math]::Max(0, $hpNow[$aKey] - $cdm)
+              $aAfter = [Math]::Max(0, $aHpBefore - $cdm)
               $hpNow[$aKey] = $aAfter
-              $hd3 = '100000000000000'
-              $acts += '[' + $tg.side + ',"counter",' + $tg.slot + ',[[' + [string]$a.slot + ',' + $cdm + ',' + $aAfter + ',' + $a.hp + ',"' + $hd3 + '",' + $hpNow[$tgKey2] + ',' + $tg.hp + ']]]'
-              H-Log ("counter: side " + $tg.side + " slot " + $tg.slot + " hits back " + $a.slot + " for " + $cdm)
+              # guiyuan (xixue): its own roll on the counter hit, heals the counter-er for half the damage
+              $cXx = '0'
+              if ([double]$ct.xixue -gt 0) {
+                if (($rng.NextDouble() * 100.0) -lt [Math]::Min(100.0, [double]$ct.xixue / 100.0)) {
+                  $cXx = '1'
+                  if ($ct.hp -gt 0) { $hpNow[$ctKey] = [Math]::Min($ct.hp, $hpNow[$ctKey] + [int]($cdm * 0.5)) }
+                }
+              }
+              # hdcr, same layout as above: 1 hit | 2 crit | 6 xixue | 7 zhansha | 9 target huti | 11 attacker huti
+              $ctHuti = '0'
+              if ($hchg.ContainsKey($ctKey) -and $hchg[$ctKey] -gt 0) { $ctHuti = '1' }
+              $hd3 = '1' + $cCrit + '0' + '00' + $cXx + $cZh + '0' + $cHuti + '0' + $ctHuti + '0000'
+              $acts += '[' + $ct.side + ',"counter",' + $ct.slot + ',[[' + [string]$a.slot + ',' + $cdm + ',' + $aAfter + ',' + $a.hp + ',"' + $hd3 + '",' + $hpNow[$ctKey] + ',' + $ct.hp + ']]]'
+              H-Log ("counter: side " + $ct.side + " slot " + $ct.slot + " hits back " + $a.slot + " for " + $cdm + " (rate " + [Math]::Round($ctRate, 2) + ", after " + $kind + ", crit " + $cCrit + ", xixue " + $cXx + ")")
+              }
             }
           }
         }
@@ -2843,7 +3014,8 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
   }
   function H-ArenaSave {
     if (-not $script:npc) { return }
-    $ao = [pscustomobject]@{ v = 1; npcs = @($script:npc) }
+    # order = the rank ladder (row ids from rank 1 down, see H-ArenaOrder)
+    $ao = [pscustomobject]@{ v = 2; npcs = @($script:npc); order = @($script:aord | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
     (ConvertTo-Json -InputObject $ao -Depth 5 -Compress) | Set-Content -Path (H-ArenaPath) -Encoding ascii
     try { $script:npcFt = (Get-Item (H-ArenaPath)).LastWriteTimeUtc.Ticks } catch {}
   }
@@ -2853,8 +3025,14 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
     $ft = [int64]0
     if (Test-Path $ap) { try { $ft = [int64](Get-Item $ap).LastWriteTimeUtc.Ticks } catch {} }
     if (-not $script:npc -or $ft -ne $script:npcFt) {
-      $arr = @(); $dirty = $false
-      if ($ft -ne 0) { try { $ao = (Get-Content $ap -Raw | ConvertFrom-Json); $arr = @($ao.npcs) } catch { $arr = @() } }
+      $arr = @(); $dirty = $false; $ordL = @()
+      if ($ft -ne 0) {
+        try {
+          $ao = (Get-Content $ap -Raw | ConvertFrom-Json); $arr = @($ao.npcs)
+          if ($ao -and ($ao.PSObject.Properties.Name -contains 'order') -and $ao.order) { $ordL = @($ao.order | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+        } catch { $arr = @() }
+      }
+      $script:aord = $ordL
       if ($arr.Count -lt 9) {
         # first run: take over the rivals of the current save (ids and names stay), else roll new ones
         $arr = @()
@@ -3065,21 +3243,49 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
       H-Log ("arena defence booked in zone $zn : " + $key + " -> " + ($cv + 1))
     } catch { H-Log ("arena defence log failed: " + $_.Exception.Message) }
   }
-  # arena board: sorted by arena score (= reputation). Rivals closer to the top have a higher score;
-  # we sit wherever our own reputation places us, every row gets a unique 1-based position.
+  # The rank ladder (user decision 2026-12-13): the arena rank is its OWN list, no longer the
+  # reputation order. Reputation (shengwang) is a currency - it is spent in the training ground and
+  # a win only returns a few dozen points - so a board sorted by it never moved after a win.
+  # arena.json keeps "order": the row ids from rank 1 downwards (NPC ids + "PZ<zone>" for every
+  # character, our own included). It is seeded ONCE from the old reputation order so nobody jumps
+  # on the day of the change; a character that shows up later joins at the bottom.
+  # A won challenge against a row placed above us swaps the two places (see handler 137).
+  function H-ArenaOrder($st, $rv) {
+    $myId = 'PZ' + [int]$script:cz
+    $ord = @(); if ($script:aord) { $ord = @($script:aord | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+    $dirty = $false
+    if ($ord.Count -eq 0) {
+      $all = @()
+      foreach ($r in $rv) { $all += [pscustomobject]@{ id = [string]$r.id; sc = [int64]$r.sc; tb = [int]$r.rank } }
+      $my = [int64]0; if (H-Has $st 'shengwang') { $my = [int64]$st.shengwang }
+      # tb -1: on an equal score we stay above that row, as the old board did
+      $all += [pscustomobject]@{ id = $myId; sc = $my; tb = -1 }
+      $ord = @($all | Sort-Object @{Expression = { [int64]$_.sc }; Descending = $true }, @{Expression = { [int]$_.tb }; Descending = $false } | ForEach-Object { [string]$_.id })
+      $dirty = $true
+      H-Log ("arena ladder seeded from the reputation order: " + ($ord -join ','))
+    }
+    foreach ($r in $rv) { if ($ord -notcontains [string]$r.id) { $ord += [string]$r.id; $dirty = $true } }
+    if ($ord -notcontains $myId) { $ord += $myId; $dirty = $true }
+    if ($dirty) { $script:aord = $ord; H-ArenaSave }
+    return , $ord
+  }
+  # arena board: the rank ladder. Every row gets a unique 1-based position; an id whose row is
+  # gone (a deleted save) is skipped, so the positions stay gap-free.
   function H-ArenaBoard($st) {
     $rv = H-ArenaRows $st
-    $my = 0; if (H-Has $st 'shengwang') { $my = [int64]$st.shengwang }
-    $rvS = @($rv | Sort-Object @{Expression = { [int64]$_.sc }; Descending = $true }, @{Expression = { [int]$_.rank }; Descending = $false })
-    $me = $rvS.Count + 1
-    $bi = 0
-    # -ge: an equal score leaves us ABOVE that row (a tie must not push our own character
-    # below a rival we are level with)
-    foreach ($r in $rvS) { $bi++; if ($my -ge [int64]$r.sc) { $me = $bi; break } }
-    if ($me -lt 1) { $me = 1 }
-    if ($me -gt ($rvS.Count + 1)) { $me = $rvS.Count + 1 }
-    $rows = @(); $bi = 0
-    foreach ($r in $rvS) { $bi++; $p = $bi; if ($bi -ge $me) { $p = $bi + 1 }; $rows += [pscustomobject]@{ r = $r; pos = $p } }
+    $ord = H-ArenaOrder $st $rv
+    $myId = 'PZ' + [int]$script:cz
+    $byId = @{}
+    foreach ($r in $rv) { $byId[[string]$r.id] = $r }
+    $rows = @(); $me = 0; $p = 0
+    foreach ($id in $ord) {
+      if ([string]$id -eq $myId) { $p++; $me = $p; continue }
+      $r = $byId[[string]$id]
+      if (-not $r) { continue }
+      $p++
+      $rows += [pscustomobject]@{ r = $r; pos = $p }
+    }
+    if ($me -lt 1) { $me = $p + 1 }
     return [pscustomobject]@{ me = $me; rows = $rows }
   }
   # arena block sent with every arena reply
@@ -6473,11 +6679,11 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
               hp = [int]([int]$o.hp * $enemyMul); dex = [int]([int]$o.dex * $enemyMul)
               ap = [int]([int]$o.ap * $enemyMul); dp = [int]([int]$o.dp * $enemyMul)
               hr = [int]$o.hr; dr = [int]$o.dr; chr = [int]$o.chr; crr = [int]$o.crr; cm = [int]$o.cm; mp = [int]$o.mp
-        sap = [double]$o.skill_add_ap; tuxi = [double]$o.tuxi; random = [double]$o.random
+        sap = (H-XiuSp $o 'skill_add_ap'); tuxi = [double]$o.tuxi; random = [double]$o.random
         zhansha = [double]$o.zhansha; podan = [double]$o.podan; houjia = [double]$o.houjia
         hard = [double]$o.hard; jianding = [double]$o.jianding; lianji = [double]$o.lianji
-        absorb_add_rate = [double]$o.absorb_add_rate; absorb_add_dp = [double]$o.absorb_add_dp
-        absorb_del_rate = [double]$o.absorb_del_rate; absorb_del_dp = [double]$o.absorb_del_dp
+        absorb_add_rate = (H-XiuSp $o 'absorb_add_rate'); absorb_add_dp = (H-XiuSp $o 'absorb_add_dp')
+        absorb_del_rate = (H-XiuSp $o 'absorb_del_rate'); absorb_del_dp = (H-XiuSp $o 'absorb_del_dp')
         poji = [double]$o.poji; xixue = [double]$o.xixue; hunhou = [double]$o.hunhou; huti = [double]$o.huti
               sk = $esk; j = ('"' + [string]$enemyTids[$bi] + '"') }
           }
@@ -6693,9 +6899,23 @@ $script:eqBase = ($env:WXQ_EQBASE -eq '1')
         }
         $atf = 0; if (H-Has $st 'atf') { $atf = [int]$st.atf }
         H-Prop $st 'atf' ($atf + 1)
-        # a win returns reputation; the arena rank follows the reputation board
+        # a win returns reputation; the arena rank is the ladder (H-ArenaOrder): beating a row
+        # placed above us swaps the two places, anything else leaves the ladder alone
         $bd0 = H-ArenaBoard $st
         $oldMe = [int]$bd0.me
+        if ($won7) {
+          $ordA0 = H-ArenaOrder $st $rv; $ordA = @($ordA0 | ForEach-Object { [string]$_ })
+          $myIdA = 'PZ' + [int]$script:cz
+          $miA = [array]::IndexOf($ordA, $myIdA)
+          $riA = [array]::IndexOf($ordA, [string]$rival.id)
+          if ($miA -ge 0 -and $riA -ge 0 -and $riA -lt $miA) {
+            $ordA[$riA] = $myIdA
+            $ordA[$miA] = [string]$rival.id
+            $script:aord = $ordA
+            H-ArenaSave
+            H-Log ("arena ladder: " + $myIdA + " takes the place of " + [string]$rival.id)
+          }
+        }
         if ($gain -gt 0) {
           $sw0 = 0; if (H-Has $st 'shengwang') { $sw0 = [int64]$st.shengwang }
           H-Prop $st 'shengwang' ($sw0 + [int64]$gain)

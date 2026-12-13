@@ -2,6 +2,7 @@ param(
   [switch]$NoLogin,
   [switch]$Fight,
   [switch]$Fresh,
+  [switch]$UseAdbReverse,
   [string]$Hero = '640 380'
 )
 # Restart fake server + game, then drive login -> (intro -> hero pick on a fresh save) -> main town.
@@ -59,26 +60,41 @@ if (-not $stubUp) {
 }
 if ($stubUp) { "httpstub on 8080" } else { "WARNING: httpstub is not listening on 8080 - the game will not get past its version check" }
 
-# The emulator forgets both of these when it reboots: the hosts mapping of the game domains to
-# 127.0.0.1 (bind mount of /data/local/tmp/hosts, needs adb root) and the adb reverse port forwards.
+# The emulator forgets the hosts mapping when it reboots (bind mount of /data/local/tmp/hosts,
+# needs adb root). By default the game domains point at this PC's LAN address, so the device
+# reaches the fake server over a real ip:port; -UseAdbReverse falls back to the old tunnel.
+$lanIp = ''
+try {
+  $rt = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop | Sort-Object RouteMetric | Select-Object -First 1
+  $lanIp = @(Get-NetIPAddress -AddressFamily IPv4 -InterfaceIndex $rt.InterfaceIndex -ErrorAction Stop | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' } | Select-Object -First 1)[0].IPAddress
+} catch {}
+if (-not $lanIp) { $lanIp = '127.0.0.1' }
+if ($UseAdbReverse) { $lanIp = '127.0.0.1' }
+"lan ip = $lanIp"
 $hostsNow = (& $adb -s $dev shell cat /etc/hosts) -join "`n"
-if ($hostsNow -notmatch 'btq14\.jianguogame\.com') {
+if ($hostsNow -notmatch 'btq14\.jianguogame\.com' -or $hostsNow -notmatch [regex]::Escape($lanIp)) {
   # mount --bind of /system/etc/hosts only works as root; "adb root" restarts adbd when it has to
   # switch, which also drops every reverse mapping, so the reverse block below MUST stay after this.
   & $adb -s $dev root | Out-Null
   Start-Sleep -Seconds 3
   & $adb -s $dev wait-for-device | Out-Null
-  & $adb -s $dev shell "printf '127.0.0.1 localhost\n::1 ip6-localhost\n127.0.0.1 game.btq14.jianguogame.com\n127.0.0.1 game.btq16.jianguogame.com\n127.0.0.1 game.btq15.jianguogame.com\n' > /data/local/tmp/hosts; mount --bind /data/local/tmp/hosts /system/etc/hosts" | Out-Null
+  $hl = '127.0.0.1 localhost\n::1 ip6-localhost\n' + $lanIp + ' game.btq14.jianguogame.com\n' + $lanIp + ' game.btq16.jianguogame.com\n' + $lanIp + ' game.btq15.jianguogame.com\n'
+  & $adb -s $dev shell ("printf '" + $hl + "' > /data/local/tmp/hosts; mount --bind /data/local/tmp/hosts /system/etc/hosts") | Out-Null
   $check = (& $adb -s $dev shell cat /etc/hosts) -join "`n"
   if ($check -notmatch 'btq14\.jianguogame\.com') { "WARNING: hosts mapping FAILED (adbd not root?) - the game cannot resolve its server" }
-  else { "hosts mapping restored" }
+  else { "hosts mapping -> $lanIp" }
 }
-$rev = (& $adb -s $dev reverse --list) -join "`n"
-if ($rev -notmatch 'tcp:8081') { & $adb -s $dev reverse tcp:8081 tcp:8081 | Out-Null; "reverse 8081 restored" }
-if ($rev -notmatch 'tcp:80 ') { & $adb -s $dev reverse tcp:80 tcp:8080 | Out-Null }
+if ($UseAdbReverse) {
+  $rev = (& $adb -s $dev reverse --list) -join "`n"
+  if ($rev -notmatch 'tcp:8081') { & $adb -s $dev reverse tcp:8081 tcp:8081 | Out-Null; "reverse 8081 restored" }
+  if ($rev -notmatch 'tcp:80 ') { & $adb -s $dev reverse tcp:80 tcp:8080 | Out-Null }
+} else {
+  # direct ip:port needs no tunnel; drop stale forwards so they cannot mask a broken LAN path
+  & $adb -s $dev reverse --remove-all | Out-Null
+}
 # one device-side reachability probe so a broken tunnel is reported here, not inside the game
-$probe = (& $adb -s $dev shell "toybox nc -w 3 127.0.0.1 8081 < /dev/null && echo OK || echo FAIL") -join ''
-if ($probe -notmatch 'OK') { "WARNING: device cannot reach 127.0.0.1:8081 (reverse mapping broken)" } else { "device -> 127.0.0.1:8081 OK" }
+$probe = (& $adb -s $dev shell ("toybox nc -w 3 " + $lanIp + " 8081 < /dev/null && echo OK || echo FAIL")) -join ''
+if ($probe -notmatch 'OK') { "WARNING: device cannot reach ${lanIp}:8081" } else { "device -> ${lanIp}:8081 OK" }
 
 & $adb -s $dev shell am force-stop com.wxqzmhscb.mly
 & $adb -s $dev logcat -c

@@ -30,8 +30,12 @@ TALENT_LV = 6
 SKILL_LV = 6
 SKILL_COPIES = 2   # every skill comes as two copies
 # SA920 (yin-yang da bei jue) and SA924 (da bei jue yao) are unobtainable in the real game and their
-# cfg data breaks the client's skill panel, so a new save must never be given them
-SKILL_EXCLUDE = ("SA920", "SA924")
+# cfg data breaks the client's skill panel, so a new save must never be given them.
+# The rest are enemy-only rows: nothing outside skills.txt/enemies.txt refers to them, the client has
+# no icon art for the SA9xx group, and a player can never obtain them in the real game. Handing them
+# out puts duplicates in the bag whose cards fall back to a baked hero portrait (e.g. SA916 vs the
+# player-facing SA539 "tian xia gui yi gong").
+SKILL_EXCLUDE = ("SA920", "SA924", "SA607", "SA903", "SA909", "SA911", "SA912", "SA913", "SA914", "SA915", "SA916", "SA921")
 KOJUE_COPIES = 7   # every koujue (formula) comes as seven copies
 GEM_COPIES = 7     # every gem (22 kinds x 11 levels) comes as seven copies
 EQUIP_LV = 213
