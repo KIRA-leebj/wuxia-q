@@ -43,3 +43,6 @@
 # intermediate data produced by tools/make-max-save.py (regenerate at will)
 /notes/_skills.db
 /notes/_lvmap.json
+# scratch dumps / python bytecode (not project data)
+/notes/*.json
+/tools/__pycache__/

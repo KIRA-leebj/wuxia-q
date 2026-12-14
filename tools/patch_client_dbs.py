@@ -40,7 +40,14 @@ REL = '/data/data/{pkg}/files/dhjh/01/files/{db}.db'
 PLAN = {
     'equips': [('equips.txt', 'EA575', ['benefit', 'mainAttr', 'tpConfig'])],
     'marriages': [('marriages.txt', 'MA3534', ['type', 'group', 'benefit']),
-                  ('marriages.txt', 'MA5093', ['type', 'group', 'benefit'])],
+                  ('marriages.txt', 'MA5093', ['type', 'group', 'benefit']),
+                  ('marriages.txt', 'MA5122', ['type', 'group', 'benefit']),
+                  ('marriages.txt', 'MA3069', ['type', 'group', 'benefit']),
+                  ('marriages.txt', 'MA3068', ['type', 'group', 'benefit']),
+                  ('marriages.txt', 'MA3015', ['type', 'group', 'benefit']),
+                  ('marriages.txt', 'MA1021', ['type', 'group', 'benefit']),
+                  ('marriages.txt', 'MA1012', ['type', 'group', 'benefit']),
+                  ('marriages.txt', 'MA043', ['type', 'group', 'benefit'])],
     'heroAwake': [('heroAwake.txt', 'HA052', ['assetId']),
                   ('heroAwake.txt', 'HA001', ['assetId'])],
 }
