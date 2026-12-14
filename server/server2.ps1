@@ -1409,7 +1409,13 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
   function H-EquipBen($e) {
     $out = [ordered]@{}
     if (-not $e.ben) { return $out }
-    $src = $null; try { $src = [string]$e.ben | ConvertFrom-Json } catch {}
+    # "ben" is the base-value snapshot of the additional attributes. Older saves keep it as a JSON
+    # STRING ("{\"ap\":0.8,...}") while others (zone 1's state.json) keep a real object; [string]
+    # coercion of an object yields "@{ap=0.8; ...}", which is not JSON, so the whole benefit map
+    # silently came back empty (713 equips in state.json lost every additional attribute).
+    $src = $null
+    if ($e.ben -is [string]) { try { $src = $e.ben | ConvertFrom-Json } catch {} }
+    else { $src = $e.ben }
     if (-not $src) { return $out }
     $names = @($src.PSObject.Properties | ForEach-Object { $_.Name })
     $rank = @(); foreach ($a in @('hp', 'ap', 'mp', 'dex', 'dp', 'hr', 'dr', 'chr', 'crr', 'cm')) { if ($names -contains $a) { $rank += $a } }
