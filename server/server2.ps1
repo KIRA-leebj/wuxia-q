@@ -2284,23 +2284,39 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
     }
     return '{' + ($p -join ',') + '}'
   }
+  # one formation row bonus by formation tid + level. Split out so the NPC rivals (which have no
+  # save of their own) get exactly the same rows the arena panel advertises for them.
+  function H-FormBonusCfg($ftid, $flv, $cell) {
+    $out = @{}
+    if (-not $ftid) { return $out }
+    $c = H-CfgRow 'formations' ([string]$ftid)
+    if (-not $c) { return $out }
+    $row = H-SlotRow $cell
+    $rowCfg = $c.$row
+    if (-not $rowCfg -or -not $rowCfg.type) { return $out }
+    $lv = 1; if ([int]$flv -gt 0) { $lv = [int]$flv }
+    $add = [double]$rowCfg.add
+    if ($c.growth -and (H-Has $c.growth $row)) { $add += [double]$c.growth.$row * ($lv - 1) }
+    $ty = [string]$rowCfg.type
+    if (@('hp', 'ap', 'mp', 'dex', 'dp') -contains $ty) { $out['r_' + $ty] = $add } else { $out[$ty] = $add }
+    return $out
+  }
   function H-FormBonus($st, $cell) {
     $out = @{}
     if (-not (H-Has $st 'fid')) { return $out }
     $f = $null
     foreach ($x in @($st.forms)) { if ($x -and [string]$x.id -eq [string]$st.fid) { $f = $x } }
     if (-not $f) { return $out }
-    $c = H-CfgRow 'formations' ([string]$f.tid)
-    if (-not $c) { return $out }
-    $row = H-SlotRow $cell
-    $rowCfg = $c.$row
-    if (-not $rowCfg -or -not $rowCfg.type) { return $out }
     $lv = 1; if (H-Has $f 'level') { $lv = [int]$f.level }
-    $add = [double]$rowCfg.add
-    if ($c.growth -and (H-Has $c.growth $row)) { $add += [double]$c.growth.$row * ($lv - 1) }
-    $ty = [string]$rowCfg.type
-    if (@('hp', 'ap', 'mp', 'dex', 'dp') -contains $ty) { $out['r_' + $ty] = $add } else { $out[$ty] = $add }
-    return $out
+    return (H-FormBonusCfg ([string]$f.tid) $lv $cell)
+  }
+  # the formation an arena rival actually fields. An NPC row carries the same FA000 / level 1 the
+  # rank row reports, so its detail panel and its battle agree; a player row reads its own save.
+  function H-RivalForm($rival) {
+    $tid = 'FA000'; $lv = 1
+    if ($rival -and (H-Has $rival 'ftid') -and $rival.ftid) { $tid = [string]$rival.ftid }
+    if ($rival -and (H-Has $rival 'flv') -and [int]$rival.flv -gt 0) { $lv = [int]$rival.flv }
+    return [pscustomobject]@{ tid = $tid; lv = $lv }
   }
   # side-1 units from the deployed slots. Each unit folds the formation row bonus of its own cell
   # into the bonus handed to H-HeroJ, which already stacks equips, jingluo, biguan, rendu, awake,
@@ -2388,6 +2404,10 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
           if ($o.PSObject.Properties.Name -contains $ak) { $o.$ak = [double]$o.$ak + [double]$bk.aoyi[$ak] }
         }
       }
+      # hero JSON handed to the arena detail panel: rebuild it AFTER the helper / book merges, so
+      # the panel shows exactly what the battle will use (the pre-merge H-HeroJ string would drop
+      # the helpers' contributions).
+      $hj = (ConvertTo-Json -InputObject $o -Depth 8 -Compress)
       $sk = ''; if ($o.skill -and $o.skill.tid) { $sk = [string]$o.skill.tid }
       $out += [pscustomobject]@{
         side = 1; slot = ($bi + 1); lv = [int]$lv
@@ -2399,7 +2419,7 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
         absorb_add_rate = (H-XiuSp $o 'absorb_add_rate'); absorb_add_dp = (H-XiuSp $o 'absorb_add_dp')
         absorb_del_rate = (H-XiuSp $o 'absorb_del_rate'); absorb_del_dp = (H-XiuSp $o 'absorb_del_dp')
         poji = [double]$o.poji; xixue = [double]$o.xixue; hunhou = [double]$o.hunhou; huti = [double]$o.huti
-        tid = $tid; sk = $sk; j = ('"' + $tid + '"')
+        tid = $tid; sk = $sk; j = ('"' + $tid + '"'); hj = $hj
         skl = (H-UnitSkills $o $tid $true); sar = (H-XiuSp $o 'skill_add_rate')
         kx = $bk.kexing; jy = $bk.jueyao
       }
@@ -2409,11 +2429,15 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
   # side-2 units from hero tids at a given level (arena / rob / grudge / summit opponents).
   # $mul lets a rival field a tougher team than the bare cfg numbers, because a player hero also
   # carries equipment, jingluo, biguan, rendu, awake, soul stones and the formation row bonus.
-  function H-PvpUnits($tids, $level, $mul = 1.0) {
+  function H-PvpUnits($tids, $level, $mul = 1.0, $ftid = '', $flv = 1) {
     $out = @(); $i = 0
     foreach ($t in @($tids)) {
       if (-not $t) { continue }
-      $hj = H-HeroJ ([string]$t) ($i + 2) ([int]$level) 0 '[]' @{}
+      # the rival's formation row bonus for THIS slot (same rows the arena panel advertises)
+      $eb = @{}
+      $fb = H-FormBonusCfg $ftid $flv $i
+      foreach ($k in @($fb.Keys)) { $eb[$k] = [double]$eb[$k] + [double]$fb[$k] }
+      $hj = H-HeroJ ([string]$t) ($i + 2) ([int]$level) 0 '[]' $eb
       $o = $null; try { $o = $hj | ConvertFrom-Json } catch {}
       if (-not $o) { continue }
       $sk = ''; if ($o.skill -and $o.skill.tid) { $sk = [string]$o.skill.tid }
@@ -2428,7 +2452,7 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
         absorb_add_rate = (H-XiuSp $o 'absorb_add_rate'); absorb_add_dp = (H-XiuSp $o 'absorb_add_dp')
         absorb_del_rate = (H-XiuSp $o 'absorb_del_rate'); absorb_del_dp = (H-XiuSp $o 'absorb_del_dp')
         poji = [double]$o.poji; xixue = [double]$o.xixue; hunhou = [double]$o.hunhou; huti = [double]$o.huti
-        tid = [string]$t; sk = $sk; j = ('"' + [string]$t + '"')
+        tid = [string]$t; sk = $sk; j = ('"' + [string]$t + '"'); hj = $hj; ftid = [string]$ftid; flv = [int]$flv
         skl = (H-UnitSkills $o ([string]$t) $false); sar = (H-XiuSp $o 'skill_add_rate')
       }
       $i++
@@ -2463,7 +2487,8 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
     $lvl = 0; if ($rival -and (H-Has $rival 'level')) { $lvl = [int]$rival.level }
     if ($lvl -lt 1) { $lvl = 80 }
     $tids = H-RivalTids $rival
-    return (H-PvpUnits $tids $lvl $mul)
+    $fr = H-RivalForm $rival
+    return (H-PvpUnits $tids $lvl $mul $fr.tid $fr.lv)
   }
   # A stored stat turns into a proc chance exactly the way the client displays it
   # (HeroUtils.setFixAttribute): pct = value * 100 / (2 * (level + 25)); cm is divided by 1.8 again.
@@ -6860,11 +6885,17 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
               # NOTE: do NOT reset $script:hsids here: H-ZonePeek already set it to that zone's
               # skill map, and clearing it made every hero come back with an empty sids, so the
               # skill tab showed nothing.
+              # Build the panel from H-DeployUnits, the very same builder the battle uses, so the
+              # numbers the panel shows already include the formation row bonus, the helpers, the
+              # menpai book and the titles (H-HeroAny alone left all of those out).
               $sls = H-Slots $zs2
+              $um2 = @{}
+              foreach ($u2 in (H-DeployUnits $zs2)) { if ($u2) { $um2[[string]$u2.tid] = $u2 } }
               foreach ($t in $sls) {
                 if (-not $t) { continue }
-                $hj = H-HeroAny $zs2 ([string]$t)
-                if ($hj) { $his += $hj }
+                $u2 = $um2[[string]$t]
+                if ($u2 -and $u2.PSObject.Properties.Name -contains 'hj' -and $u2.hj) { $his += [string]$u2.hj }
+                else { $hj = H-HeroAny $zs2 ([string]$t); if ($hj) { $his += $hj } }
               }
               # the detail panel runs on this reply as that player's md: the equip tab walks
               # hero.eids and looks the ids up in md.equips, the skill tab reads md.skills, so
@@ -6907,13 +6938,18 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
           # the battle agree hero for hero
           $tids = H-RivalTids $rvv
           if ($null -eq $tids) { $tids = @() }
+          # Build the line-up with the very same builder the fight uses (H-PvpUnits, formation
+          # folded in per slot) so the panel shows exactly the numbers the battle will use.
+          $fr2 = H-RivalForm $rvv
+          $us2 = H-PvpUnits $tids ([int]$rvv.level) 1.0 $fr2.tid $fr2.lv
           # The detail panel's skill tab walks hero.sids and looks each id up in md.skills, so an
           # NPC hero needs both: give every one of them its innate skill under the same synthetic
           # id the hero object uses ("SK"+tid), otherwise the tab stays empty.
           $script:hsids = @{}
           $skP = @()
-          foreach ($t in $tids) {
-            $tt = [string]$t
+          foreach ($u2 in $us2) {
+            if (-not $u2) { continue }
+            $tt = [string]$u2.tid
             $intid = H-InnateTid $tt
             if ($intid) {
               # only the LOOKUP entry: the innate skill is drawn from hero.skill (the "tianfu" slot),
@@ -6921,8 +6957,9 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
               $sid2 = 'SK' + $tt
               $skP += ('"' + $sid2 + '":' + (H-SkillJ ([pscustomobject]@{ id = $sid2; tid = $intid; level = 1; tp = 0; fa = $null })))
             }
-            $hj = H-HeroJ $tt 1 ([int]$rvv.level) 0 '[]' @{}
-            if ($hj) { $his += $hj; $sls += $tt }
+            if ($u2.PSObject.Properties.Name -contains 'hj' -and $u2.hj) { $his += [string]$u2.hj }
+            else { $hj = H-HeroJ $tt 1 ([int]$rvv.level) 0 '[]' @{}; if ($hj) { $his += $hj } }
+            $sls += $tt
           }
           $skJ = '{' + ($skP -join ',') + '}'
           $script:hsids = @{}
@@ -6933,6 +6970,8 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
               $tv2 += [int64][Math]::Round([double]$cn2.value + $gv2 * ([int]$rvv.level - 1))
             }
           }
+          $fr3 = H-RivalForm $rvv
+          $ftid2 = [string]$fr3.tid; $flv2 = [int]$fr3.lv
           $nm2 = [string]$rvv.name; $lv2 = [int]$rvv.level
         } else {
           $hj2 = H-HeroAny $st ([string]$st.hero)
