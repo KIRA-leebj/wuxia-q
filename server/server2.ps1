@@ -6873,6 +6873,26 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
               $eqP = @(); foreach ($e in @($zs2.equips)) { if ($e -and $e.id) { $eqP += ('"' + $e.id + '":' + (H-Equip $e)) } }
               $eqJ = '{' + ($eqP -join ',') + '}'
               $kjJ = (H-KoujueSlotsJ $zs2 $zs2.hero)
+              # the talent slot is drawn by looking up hero.skill.id ("SK"+tid) in md.skills; the
+              # zone's own skill rows only cover the WORN skills, so the innate entry has to be
+              # added here or the opponent's talent icon stays empty
+              $inn = @(); $seenInn = @{}
+              foreach ($ts in $sls) {
+                if (-not $ts) { continue }
+                $tts = [string]$ts
+                $itids = H-InnateTid $tts
+                if (-not $itids) { continue }
+                $kInn = 'SK' + $tts
+                if ($seenInn.ContainsKey($kInn)) { continue }
+                $seenInn[$kInn] = 1
+                $lvInn = 1
+                if ($script:tlv -and ($script:tlv.PSObject.Properties.Name -contains $tts)) { $lvInn = [int]$script:tlv[$tts] }
+                $inn += ('"' + $kInn + '":' + (H-SkillJ ([pscustomobject]@{ id = $kInn; tid = $itids; level = $lvInn; tp = 0; fa = $null })))
+              }
+              if ($inn.Count -gt 0) {
+                if ($skJ -eq '{}' -or -not $skJ) { $skJ = '{' + ($inn -join ',') + '}' }
+                else { $skJ = $skJ.Substring(0, $skJ.Length - 1) + ',' + ($inn -join ',') + '}' }
+              }
               $di2 = H-DeployInfo $zs2
               if ($di2.ftid) { $ftid2 = [string]$di2.ftid }
               if ([int]$di2.flv -gt 0) { $flv2 = [int]$di2.flv }
