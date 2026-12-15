@@ -3007,7 +3007,31 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
     if (H-Has $r 'zone') { $zn = [int]$r.zone }
     $sj = '["' + $r.mainHero + '",null,null,null,null,null,null]'
     if (H-Has $r 'slotJ') { $sj = [string]$r.slotJ }
-    return '{"id":"' + $r.id + '","name":"' + $r.name + '","mainHero":"' + $r.mainHero + '","main_hero_awaked":false,"vipLevel":' + $vp + ',"arenaLevel":' + [int]$r.arenaLevel + ',"arenaExp":0,"rank":' + $rkv + ',"arenaRank":' + $rkv + ',"arenaLastRank":' + $rkv + ',"level":' + [int]$r.level + ',"score":' + $scv + ',"win":' + $wn + ',"lose":' + $ls + ',"draw":' + $dw + ',"heimaNum":0,"totalValue":999999,"chief":{"id":"' + $r.id + '","name":"' + $r.name + '","zone":' + $zn + ',"level":' + [int]$r.level + '},"slots":' + $sj + ',"formation":{"tid":"FA000","level":1,"slots":' + $sj + '}}'
+    # An NPC row has no stored line-up: derive the same one H-RivalTids fields in a fight, plus the
+    # sum of those heroes' value for the panel's line-up worth. Cached on the row (the NPC list is kept
+    # in memory between requests).
+    $tv = [int64]0
+    if (-not (H-Has $r 'slotJ')) {
+      # H-RivalTids returns its array through a unary comma: do NOT wrap it in @() again
+      $nt = H-RivalTids $r
+      if ($null -eq $nt) { $nt = @() }
+      $tv0 = [int64]0
+      foreach ($tn in $nt) {
+        $cn = $null; if ($heroCfg) { $cn = $heroCfg[[string]$tn] }
+        if ($cn) {
+          $gv = 0.0; if ($cn.growth -and $null -ne $cn.growth.value) { $gv = [double]$cn.growth.value }
+          $tv0 += [int64][Math]::Round([double]$cn.value + $gv * ([int]$r.level - 1))
+        }
+      }
+      H-Prop $r 'slotJ' (H-SlotsJ $nt)
+      H-Prop $r 'tval' $tv0
+      $sj = [string]$r.slotJ
+    }
+    if (H-Has $r 'tval') { $tv = [int64]$r.tval }
+    $ftid = 'FA000'; if (H-Has $r 'ftid') { if ([string]$r.ftid) { $ftid = [string]$r.ftid } }
+    $flv = 1; if (H-Has $r 'flv') { if ([int]$r.flv -gt 0) { $flv = [int]$r.flv } }
+    $formJ = '{"tid":"' + $ftid + '","level":' + $flv + ',"slots":' + $sj + '}'
+    return '{"id":"' + $r.id + '","name":"' + $r.name + '","mainHero":"' + $r.mainHero + '","main_hero_awaked":false,"vipLevel":' + $vp + ',"arenaLevel":' + [int]$r.arenaLevel + ',"arenaExp":0,"rank":' + $rkv + ',"arenaRank":' + $rkv + ',"arenaLastRank":' + $rkv + ',"level":' + [int]$r.level + ',"score":' + $scv + ',"win":' + $wn + ',"lose":' + $ls + ',"draw":' + $dw + ',"heimaNum":0,"totalValue":' + $tv + ',"totalHeroValue":' + $tv + ',"chief":{"id":"' + $r.id + '","name":"' + $r.name + '","zone":' + $zn + ',"level":' + [int]$r.level + '},"slots":' + $sj + ',"formation":' + $formJ + '}'
   }
   # ---- shared arena roster ----
   # The server is one world: the 19 NPC rivals live in server\arena.json (shared by every character,
@@ -3127,6 +3151,27 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
     elseif ($i -gt 0) { $a[$i] = $a[0]; $a[0] = [string]$top }
     return , $a
   }
+  # The deployed line-up of a save in its REAL slot order. The order must never be shuffled: the
+  # client maps the slot index to the front / middle / back rows (DeployingSlotView.getSlotLocation),
+  # so moving a hero changes which cell is the front slot and who stands in the second row.
+  # Also returns the active formation and the "shangzhen shenjia" = sum of the deployed heroes' value.
+  function H-DeployInfo($zs) {
+    # H-Slots returns the array wrapped by the unary comma, so do NOT wrap it in @() again
+    $sl = H-Slots $zs
+    if ($null -eq $sl) { $sl = @() }
+    $tv = [int64]0
+    foreach ($t in $sl) {
+      if (-not $t) { continue }
+      $j = H-HeroAny $zs ([string]$t)
+      if ($j) { $m = [regex]::Match([string]$j, '"value":(-?[0-9]+)'); if ($m.Success) { $tv += [int64]$m.Groups[1].Value } }
+    }
+    $fid = ''; if (H-Has $zs 'fid') { $fid = [string]$zs.fid }
+    $ftid = ''; $flv = 0
+    foreach ($f in @($zs.forms)) {
+      if ($f -and [string]$f.id -eq $fid) { $ftid = [string]$f.tid; if (H-Has $f 'level') { $flv = [int]$f.level } }
+    }
+    return [pscustomobject]@{ slots = $sl; ftid = $ftid; flv = $flv; total = $tv }
+  }
   # another character as an arena row (same shape as an NPC row, plus isP / zone / slotJ)
   function H-PlayerRow($zs, $zn) {
     $sw = [int64]1000; if (H-Has $zs 'shengwang') { $sw = [int64]$zs.shengwang }
@@ -3134,12 +3179,13 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
     foreach ($k in @('awn', 'adw')) { if (H-Has $zs $k) { $wn += [int]$zs.$k } }
     foreach ($k in @('als', 'adl')) { if (H-Has $zs $k) { $ls += [int]$zs.$k } }
     $mh = H-BestSlotHero $zs
+    $di = H-DeployInfo $zs
     return [pscustomobject]@{
       id = ('PZ' + [int]$zn); isP = $true; zone = [int]$zn
       name = (H-PlayerName $zs $zn); mainHero = $mh; level = [int]$zs.level
       rank = (100 + [int]$zn); arenaLevel = 1; sc = $sw
       win = $wn; lose = $ls; draw = 0; vipLevel = 26
-      slotJ = (H-SlotsJ (H-SlotsTop (H-Slots $zs) $mh))
+      slotJ = (H-SlotsJ $di.slots); ftid = $di.ftid; flv = $di.flv; tval = [int64]$di.total
     }
   }
   # every OTHER character on this server, straight from the save files (cached by file time)
@@ -3192,9 +3238,11 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
     foreach ($k in @('awn', 'adw')) { if (H-Has $st $k) { $win += [int]$st.$k } }
     foreach ($k in @('als', 'adl')) { if (H-Has $st $k) { $lose += [int]$st.$k } }
     $mh = H-BestSlotHero $st
-    $sj = (H-SlotsJ (H-SlotsTop (H-Slots $st) $mh))
+    $di = H-DeployInfo $st
+    $sj = (H-SlotsJ $di.slots)
+    $formJ = '{"tid":"' + $di.ftid + '","level":' + $di.flv + ',"slots":' + $sj + '}'
     $nm = (H-PlayerName $st $script:cz)
-    return '{"id":"ME","name":"' + $nm + '","mainHero":"' + $mh + '","main_hero_awaked":false,"vipLevel":26,"arenaLevel":1,"arenaExp":0,"rank":' + [int]$pos + ',"arenaRank":' + [int]$pos + ',"arenaLastRank":' + [int]$pos + ',"level":' + [int]$st.level + ',"score":' + $sw + ',"win":' + $win + ',"lose":' + $lose + ',"draw":0,"heimaNum":0,"totalValue":999999,"chief":{"id":"ME","name":"' + $nm + '","zone":' + [int]$script:cz + ',"level":' + [int]$st.level + '},"slots":' + $sj + ',"formation":{"tid":"FA000","level":1,"slots":' + $sj + '}}'
+    return '{"id":"ME","name":"' + $nm + '","mainHero":"' + $mh + '","main_hero_awaked":false,"vipLevel":26,"arenaLevel":1,"arenaExp":0,"rank":' + [int]$pos + ',"arenaRank":' + [int]$pos + ',"arenaLastRank":' + [int]$pos + ',"level":' + [int]$st.level + ',"score":' + $sw + ',"win":' + $win + ',"lose":' + $lose + ',"draw":0,"heimaNum":0,"totalValue":' + [int64]$di.total + ',"totalHeroValue":' + [int64]$di.total + ',"chief":{"id":"ME","name":"' + $nm + '","zone":' + [int]$script:cz + ',"level":' + [int]$st.level + '},"slots":' + $sj + ',"formation":' + $formJ + '}'
   }
   # the two lists of the arena platform: the real-time board's top 10 (our own row included at
   # its place) + the next 9 challengers
@@ -3228,7 +3276,7 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
   }
   # we challenged another character: book the defence result in ITS save and leave a fight-log row
   # there, so that character sees "who challenged me" the next time it opens the arena history
-  function H-DefenderLog($zn, $st, $won) {
+  function H-DefenderLog($zn, $st, $won, $fid = '', $body = '') {
     try {
       $p = H-ZonePath $zn
       if (-not (Test-Path $p)) { return }
@@ -3240,11 +3288,27 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
       H-Prop $d $key ($cv + 1)
       $mid = 'PZ' + [int]$script:cz
       $ts7 = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-      $fr = '{"type":"arena","time":' + $ts7 + ',"opponentId":"' + $mid + '","playerInfo":{"id":"' + $mid + '","name":"' + (H-PlayerName $st $script:cz) + '","level":' + [int]$st.level + ',"mainHero":"' + [string]$st.hero + '"},"context":{"lost":' + $lj + ',"arenaExp":0,"arenaScore":0,"arenaLevel":0}}'
+      $fidJ = ''
+      if ($fid) { $fidJ = '"fightId":"' + [string]$fid + '",' }
+      $fr = '{"type":"arena","time":' + $ts7 + ',' + $fidJ + '"opponentId":"' + $mid + '","playerInfo":{"id":"' + $mid + '","name":"' + (H-PlayerName $st $script:cz) + '","level":' + [int]$st.level + ',"mainHero":"' + [string]$st.hero + '"},"context":{"lost":' + $lj + ',"arenaExp":0,"arenaScore":0,"arenaLevel":0}}'
       $af = @(); if (H-Has $d 'af') { $af = @($d.af) }
       $af = @($fr) + $af
       if ($af.Count -gt 20) { $af = $af[0..19] }
       H-Prop $d 'af' $af
+      # carry the replay body over so the defender can review the same fight
+      if ($fid -and $body) {
+        $darp = @{}
+        if (H-Has $d 'arp' -and $d.arp) { foreach ($dp in $d.arp.PSObject.Properties) { $darp[$dp.Name] = [string]$dp.Value } }
+        $darp[[string]$fid] = [string]$body
+        $keepD = @{}
+        for ($ki = 0; $ki -lt $af.Count -and $ki -lt 8; $ki++) {
+          $mkd = [regex]::Match([string]$af[$ki], '"fightId":"([^"]+)"')
+          if ($mkd.Success) { $keepD[$mkd.Groups[1].Value] = 1 }
+        }
+        $darp2 = @{}
+        foreach ($dk in @($darp.Keys)) { if ($keepD.ContainsKey([string]$dk)) { $darp2[[string]$dk] = $darp[$dk] } }
+        H-Prop $d 'arp' $darp2
+      }
       (ConvertTo-Json -InputObject $d -Depth 6 -Compress) | Set-Content -Path $p -Encoding ascii
       H-Log ("arena defence booked in zone $zn : " + $key + " -> " + ($cv + 1))
     } catch { H-Log ("arena defence log failed: " + $_.Exception.Message) }
@@ -3349,6 +3413,11 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
     # names are stored as \uXXXX escape text, so they go into the JSON as they are
     $nm = $nm.Replace('"', '')
     return ',"win":' + [int]$script:simWin + ',"enemyName":"' + $nm + '","chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":0,"exp":0}' + (H-NeiliTail) + ',"bonus":[],"str_bonus":[],"teaching":[],"combatNum":1'
+  }
+  # the viewer-side tail of a replayData object (the battle body - heroes / rounds / heroineBuff /
+  # win / enemyName - is stored with the fight, see H-ArenaReplayBody)
+  function H-ArenaReplayTail3($st) {
+    return ',"chief":' + (H-Chief $st) + ',"chiefBonus":{"coins":0,"exp":0}' + (H-NeiliTail) + ',"bonus":[],"str_bonus":[],"teaching":[],"combatNum":1'
   }
   # ---- heroine special-skill announcement for a fight -------------------------------------
   # The client plays the "xianv" effects at battle start from combatInfo.heroineBuff, which is
@@ -6779,6 +6848,7 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
         $pid2 = ''; if ($rq -and (H-Has $rq 'id')) { $pid2 = [string]$rq.id }
         $hj2 = ''; $nm2 = ''; $lv2 = 1; $his = @(); $sls = @()
         $skJ = '{}'; $eqJ = '{}'; $kjJ = '[]'
+        $ftid2 = 'FA000'; $flv2 = 1; $tv2 = [int64]0
         $rv2 = H-ArenaRows $st
         $rvv = $null
         foreach ($r in $rv2) { if ([string]$r.id -eq $pid2) { $rvv = $r } }
@@ -6787,7 +6857,9 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
           try {
             $zs2 = H-ZonePeek ([int]$rvv.zone)
             if ($zs2) {
-              $script:hsids = @{}
+              # NOTE: do NOT reset $script:hsids here: H-ZonePeek already set it to that zone's
+              # skill map, and clearing it made every hero come back with an empty sids, so the
+              # skill tab showed nothing.
               $sls = H-Slots $zs2
               foreach ($t in $sls) {
                 if (-not $t) { continue }
@@ -6801,6 +6873,10 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
               $eqP = @(); foreach ($e in @($zs2.equips)) { if ($e -and $e.id) { $eqP += ('"' + $e.id + '":' + (H-Equip $e)) } }
               $eqJ = '{' + ($eqP -join ',') + '}'
               $kjJ = (H-KoujueSlotsJ $zs2 $zs2.hero)
+              $di2 = H-DeployInfo $zs2
+              if ($di2.ftid) { $ftid2 = [string]$di2.ftid }
+              if ([int]$di2.flv -gt 0) { $flv2 = [int]$di2.flv }
+              $tv2 = [int64]$di2.total
               $nm2 = [string]$rvv.name; $lv2 = [int]$zs2.level
             }
           } catch { H-Log ("inspect peek failed: " + $_.Exception.Message) }
@@ -6810,9 +6886,32 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
           # an NPC rival: the same line-up H-RivalUnits fields in the fight, so the panel and
           # the battle agree hero for hero
           $tids = H-RivalTids $rvv
+          if ($null -eq $tids) { $tids = @() }
+          # The detail panel's skill tab walks hero.sids and looks each id up in md.skills, so an
+          # NPC hero needs both: give every one of them its innate skill under the same synthetic
+          # id the hero object uses ("SK"+tid), otherwise the tab stays empty.
+          $script:hsids = @{}
+          $skP = @()
           foreach ($t in $tids) {
-            $hj = H-HeroJ ([string]$t) 1 ([int]$rvv.level) 0 '[]' @{}
-            if ($hj) { $his += $hj; $sls += [string]$t }
+            $tt = [string]$t
+            $intid = H-InnateTid $tt
+            if ($intid) {
+              # only the LOOKUP entry: the innate skill is drawn from hero.skill (the "tianfu" slot),
+              # so listing it in sids as well made it appear twice (innate + worn slot 1)
+              $sid2 = 'SK' + $tt
+              $skP += ('"' + $sid2 + '":' + (H-SkillJ ([pscustomobject]@{ id = $sid2; tid = $intid; level = 1; tp = 0; fa = $null })))
+            }
+            $hj = H-HeroJ $tt 1 ([int]$rvv.level) 0 '[]' @{}
+            if ($hj) { $his += $hj; $sls += $tt }
+          }
+          $skJ = '{' + ($skP -join ',') + '}'
+          $script:hsids = @{}
+          foreach ($tn2 in $tids) {
+            $cn2 = $null; if ($heroCfg) { $cn2 = $heroCfg[[string]$tn2] }
+            if ($cn2) {
+              $gv2 = 0.0; if ($cn2.growth -and $null -ne $cn2.growth.value) { $gv2 = [double]$cn2.growth.value }
+              $tv2 += [int64][Math]::Round([double]$cn2.value + $gv2 * ([int]$rvv.level - 1))
+            }
           }
           $nm2 = [string]$rvv.name; $lv2 = [int]$rvv.level
         } else {
@@ -6829,7 +6928,9 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
         # md.slots[1..7], the skill / equip tabs look ids up in md.skills / md.equips
         $p2 = @(); foreach ($s in $sls) { if ($s) { $p2 += ('"' + [string]$s + '"') } else { $p2 += 'null' } }
         $sl2 = '[' + ($p2 -join ',') + ']'
-        $resp = '{"success":true,"heroes":[' + ($his -join ',') + '],"slots":' + $sl2 + ',"skills":' + $skJ + ',"equips":' + $eqJ + ',"bag":{},"books":{},"zhuwei":{"slots":[],"positions":[],"saved_slots":[]},"koujueSlots":' + $kjJ + ',"name":"' + $nm2 + '","level":' + $lv2 + $tail
+        # the same panel reads formation.tid / totalValue, so hand them over here too
+        $formJ2 = '{"tid":"' + $ftid2 + '","level":' + $flv2 + ',"slots":' + $sl2 + '}'
+        $resp = '{"success":true,"heroes":[' + ($his -join ',') + '],"slots":' + $sl2 + ',"skills":' + $skJ + ',"equips":' + $eqJ + ',"bag":{},"books":{},"zhuwei":{"slots":[],"positions":[],"saved_slots":[]},"koujueSlots":' + $kjJ + ',"name":"' + $nm2 + '","level":' + $lv2 + ',"formation":' + $formJ2 + ',"totalValue":' + $tv2 + ',"totalHeroValue":' + $tv2 + $tail
         H-Log "inspect player $pid2 heroes=$($his.Count)"
       }
       if ($type -eq 136) {
@@ -6879,11 +6980,17 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
         foreach ($r in $rv) { if ([string]$r.id -eq $eid) { $rival = $r } }
         if (-not $rival) { $rival = $rv[0] }
         $rep = H-ArenaReplay $st ([string]$rival.id)
+        # keep the ACTUAL battle so the history replay shows this fight, not a fresh re-simulation
+        $fid7 = 'F' + $now + '_' + $rng.Next(100000)
+        $rpBody = $rep + ',"win":' + $script:simWin + ',"enemyName":"' + ([string]$rival.name).Replace('"', '') + '"'
+        $arp = @{}
+        if (H-Has $st 'arp' -and $st.arp) { foreach ($pp in $st.arp.PSObject.Properties) { $arp[$pp.Name] = [string]$pp.Value } }
+        $arp[$fid7] = $rpBody
         # the rival's own record moves with the result: an NPC row lives in arena.json (shared by
         # every character), a player row is that character's save (defence win/loss + a log row)
         $won7 = ($script:simWin -ne 0)
         if (H-Has $rival 'isP') {
-          H-DefenderLog ([int]$rival.zone) $st $won7
+          H-DefenderLog ([int]$rival.zone) $st $won7 $fid7 $rpBody
         } else {
           foreach ($nr in @($script:npc)) {
             if ([string]$nr.id -eq [string]$rival.id) {
@@ -6934,11 +7041,19 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
         H-Prop $st 'hrk' $hr
         # fight log row: ArenaHistoryNode reads type / time / opponentId / playerInfo.{name,level} /
         # context.{lost,arenaExp,arenaScore,arenaLevel}
-        $fr = '{"type":"arena","time":' + $now + ',"opponentId":"' + [string]$rival.id + '","playerInfo":{"id":"' + [string]$rival.id + '","name":"' + [string]$rival.name + '","level":' + [int]$rival.level + ',"mainHero":"' + [string]$rival.mainHero + '"},"context":{"lost":' + $lostJ + ',"arenaExp":0,"arenaScore":' + $gain + ',"arenaLevel":0}}'
+        $fr = '{"type":"arena","time":' + $now + ',"fightId":"' + $fid7 + '","opponentId":"' + [string]$rival.id + '","playerInfo":{"id":"' + [string]$rival.id + '","name":"' + [string]$rival.name + '","level":' + [int]$rival.level + ',"mainHero":"' + [string]$rival.mainHero + '"},"context":{"lost":' + $lostJ + ',"arenaExp":0,"arenaScore":' + $gain + ',"arenaLevel":0}}'
         $af = @(); if (H-Has $st 'af') { $af = @($st.af) }
         $af = @($fr) + $af
         if ($af.Count -gt 20) { $af = $af[0..19] }
         H-Prop $st 'af' $af
+        $keepA = @{}
+        for ($ki = 0; $ki -lt $af.Count -and $ki -lt 8; $ki++) {
+          $mk = [regex]::Match([string]$af[$ki], '"fightId":"([^"]+)"')
+          if ($mk.Success) { $keepA[$mk.Groups[1].Value] = 1 }
+        }
+        $arp2 = @{}
+        foreach ($kk in @($arp.Keys)) { if ($keepA.ContainsKey([string]$kk)) { $arp2[[string]$kk] = $arp[$kk] } }
+        H-Prop $st 'arp' $arp2
         H-Save $st
         # The client rebuilds the arena platform from this reply (replaceRival reads top10 + rivals),
         # so hand both lists back or the view is left with nil slots on return.
@@ -6984,9 +7099,21 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
         $outF = @(); $fi = 0
         foreach ($row7 in $list) {
           $s7 = [string]$row7
-          if ($fi -eq 0 -and $s7 -match '"opponentId":"([^"]+)"' -and $s7.EndsWith('}')) {
-            $rep7 = H-ArenaReplay $st $Matches[1]
-            $s7 = $s7.Substring(0, $s7.Length - 1) + ',"replayData":{' + $rep7 + (H-ArenaReplayTail $st $Matches[1]) + '}}'
+          if ($s7.EndsWith('}')) {
+            $inner7 = ''
+            $mk7 = [regex]::Match($s7, '"fightId":"([^"]+)"')
+            if ($mk7.Success -and (H-Has $st 'arp') -and $st.arp) {
+              $ppx = $st.arp.PSObject.Properties[$mk7.Groups[1].Value]
+              if ($ppx -and $ppx.Value) { $inner7 = [string]$ppx.Value }
+            }
+            if ($inner7) {
+              # the battle that actually happened
+              $s7 = $s7.Substring(0, $s7.Length - 1) + ',"replayData":{' + $inner7 + (H-ArenaReplayTail3 $st) + '}}'
+            } elseif ($fi -eq 0 -and $s7 -match '"opponentId":"([^"]+)"') {
+              # a row recorded before replays were kept: synthesise one so the button still works
+              $rep7 = H-ArenaReplay $st $Matches[1]
+              $s7 = $s7.Substring(0, $s7.Length - 1) + ',"replayData":{' + $rep7 + (H-ArenaReplayTail $st $Matches[1]) + '}}'
+            }
           }
           $outF += $s7; $fi++
         }
@@ -7007,8 +7134,27 @@ $script:fsBase = ($env:WXQ_FSBASE -ne '0')
         $rq3 = $null; try { $rq3 = $json | ConvertFrom-Json } catch {}
         $pid3 = ''; if ($rq3 -and (H-Has $rq3 'playerId')) { $pid3 = [string]$rq3.playerId }
         if (-not $pid3) { $pid3 = 'ME' }
-        $rep3 = H-ArenaReplay $st $pid3
-        $resp = '{"success":true,"replayData":{' + $rep3 + (H-ArenaReplayTail $st $pid3) + '}' + $tail
+        # prefer the battle that really happened against this player; only re-simulate when the
+        # fight is not in the stored history (an older row, or a row recorded before this change)
+        $inner3 = ''
+        $list3 = @(); if (H-Has $st 'af') { $list3 = @($st.af) }
+        foreach ($r3 in $list3) {
+          $m3 = [regex]::Match([string]$r3, '"fightId":"([^"]+)"')
+          if (-not $m3.Success) { continue }
+          $om3 = [regex]::Match([string]$r3, '"opponentId":"([^"]+)"')
+          $opp3 = ''; if ($om3.Success) { $opp3 = $om3.Groups[1].Value }
+          if ($pid3 -ne 'ME' -and $opp3 -ne $pid3) { continue }
+          if ((H-Has $st 'arp') -and $st.arp) {
+            $pp3 = $st.arp.PSObject.Properties[$m3.Groups[1].Value]
+            if ($pp3 -and $pp3.Value) { $inner3 = [string]$pp3.Value; break }
+          }
+        }
+        if ($inner3) {
+          $resp = '{"success":true,"replayData":{' + $inner3 + (H-ArenaReplayTail3 $st) + '}' + $tail
+        } else {
+          $rep3 = H-ArenaReplay $st $pid3
+          $resp = '{"success":true,"replayData":{' + $rep3 + (H-ArenaReplayTail $st $pid3) + '}' + $tail
+        }
         H-Log "arena replay $pid3"
       }
       if ($type -eq 174 -or $type -eq 175) {
