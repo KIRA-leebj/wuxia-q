@@ -3,13 +3,14 @@
 把已停服的手游《武侠Q传》跑在 MuMu 模拟器上，用一个本机 PowerShell 假服务器代替官方服务器。
 客户端基于"米粒游盲盒版"渠道包（`com.wxqzmhscb.mly`，6.0.0.43，2022-02 构建）修改。
 
-最后更新：2026-12-08 凌晨
+最后更新：2026-12-15
 
 ## 一分钟上手
 
-1. MuMu 模拟器里安装修改后的 APK：本机最新是 `build\signed6\mly-acct-aligned-debugSigned.apk`
-   （GitHub 上的文件名是 `wuxiaq-mly-6.0.0.43-accounts.apk`，191 MB，超过仓库单文件上限所以不在代码里）。
-   老的 `wuxiaq-mly-6.0.0.43-modified.apk` 也能用，区别只是区名还叫「商城N区」。
+1. MuMu 模拟器里安装修改后的 APK：最新版在 Release
+   https://github.com/KIRA-leebj/wuxia-q/releases/tag/v2026.12.15 的
+   `xiaxia-q-2026-12-15.apk`（191 MB，超过仓库单文件上限所以不进代码）。
+   本轮修复都在服务端，客户端一般不需要跟着换；换客户端时注意服务端代码要与之配套。
 2. 在 PowerShell 里运行：
 
    ```powershell
