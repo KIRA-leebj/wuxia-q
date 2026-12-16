@@ -216,7 +216,7 @@ MA1036	{"tid":"MA1036","name":"str_MA1036_name","type":"hero","group":["HB223","
 MA1037	{"tid":"MA1037","name":"str_MA1037_name","type":"hero","group":["HD307","HD327","HB116","HC224"],"benefit":{"hp":0.47,"ap":0.63,"jianding":2088.0}}
 MA1038	{"tid":"MA1038","name":"str_MA1038_name","type":"hero","group":["HB100","HC209"],"benefit":{"ap":0.29,"chr":100.0}}
 MA1039	{"tid":"MA1039","name":"str_MA1039_name","type":"hero","group":["HB237","HB241","HC338"],"benefit":{"ap":0.43,"dex":0.29,"podan":366.0}}
-MA104	{"tid":"MA104","name":"str_MA104_name","type":"equip","group":["EA545","EA520"],"benefit":{"cm":48.0}}
+MA104	{"tid":"MA104","name":"str_MA104_name","type":"equip","group":["EA788"],"benefit":{"dex":2.0,"tuxi":2000.0,"huti":2000.0,"houjia":2000.0}}
 MA1040	{"tid":"MA1040","name":"str_MA1040_name","type":"hero","group":["HB114","HB259"],"benefit":{"mp":0.36,"xixue":945.0}}
 MA1041	{"tid":"MA1041","name":"str_MA1041_name","type":"hero","group":["HA101","HA012","HC204","HB104","HC212","HC214","HC215"],"benefit":{"hp":1.2,"mp":0.91,"hunhou":3628.0}}
 MA1042	{"tid":"MA1042","name":"str_MA1042_name","type":"hero","group":["HC326","HC328","HC327","HC329"],"benefit":{"ap":0.63,"dex":0.9,"lianji":576.0}}
@@ -672,7 +672,7 @@ MA3027	{"tid":"MA3027","name":"str_MA3027_name","type":"equip","group":["EA338"]
 MA3028	{"tid":"MA3028","name":"str_MA3028_name","type":"equip","group":["EA434"],"benefit":{"hr":48.0,"lianji":801.0}}
 MA3029	{"tid":"MA3029","name":"str_MA3029_name","type":"equip","group":["EA330"],"benefit":{"dex":0.21,"hr":48.0}}
 MA303	{"tid":"MA303","name":"str_MA303_name","type":"skill","group":["SB109"],"benefit":{"mp":0.3}}
-MA3030	{"tid":"MA3030","name":"str_MA3030_name","type":"equip","group":["EB124","EA524"],"benefit":{"tuxi":220.0,"huti":928.0}}
+MA3030	{"tid":"MA3030","name":"str_MA3030_name","type":"equip","group":["EA785"],"benefit":{"dex":2.0,"tuxi":2000.0,"huti":2000.0,"podan":2000.0}}
 MA3031	{"tid":"MA3031","name":"str_MA3031_name","type":"equip","group":["EB134"],"benefit":{"chr":40.0,"lianji":803.0}}
 MA3032	{"tid":"MA3032","name":"str_MA3032_name","type":"equip","group":["EA811"],"benefit":{"mp":0.36,"hunhou":1105.0}}
 MA3033	{"tid":"MA3033","name":"str_MA3033_name","type":"equip","group":["EA231"],"benefit":{"dp":0.29,"hunhou":986.0}}
@@ -1603,7 +1603,7 @@ MA5005	{"tid":"MA5005","name":"str_MA5005_name","type":"skill","group":["SA017"]
 MA5006	{"tid":"MA5006","name":"str_MA5006_name","type":"skill","group":["SA007"],"benefit":{"ap":0.31,"zhansha":210.0,"hunhou":761.0}}
 MA5007	{"tid":"MA5007","name":"str_MA5007_name","type":"skill","group":["SA000"],"benefit":{"mp":0.36,"hr":51.0}}
 MA5008	{"tid":"MA5008","name":"str_MA5008_name","type":"skill","group":["SA525"],"benefit":{"ap":0.41,"cm":51.0}}
-MA5009	{"tid":"MA5009","name":"str_MA5009_name","type":"skill","group":["SA013"],"benefit":{"dex":0.21,"chr":91.0}}
+MA5009	{"tid":"MA5009","name":"str_MA5009_name","type":"skill","group":["SA636"],"benefit":{"dex":2.0,"tuxi":2000.0,"hunhou":2000.0,"houjia":2000.0}}
 MA501	{"tid":"MA501","name":"str_MA501_name","type":"formation","group":["FB106"],"benefit":{"dex":0.18}}
 MA5010	{"tid":"MA5010","name":"str_MA5010_name","type":"skill","group":["SA007"],"benefit":{"hp":0.22,"ap":0.31}}
 MA5011	{"tid":"MA5011","name":"str_MA5011_name","type":"skill","group":["SB635","SA523"],"benefit":{"hp":0.22,"cm":51.0}}
@@ -2045,8 +2045,8 @@ MA9093	{"tid":"MA9093","name":"str_MA9093_name","type":"own_hero","group":["HA03
 MA9094	{"tid":"MA9094","name":"str_MA9094_name","type":"own_hero","group":["HA032","HA033","HA023","HA055","HA010","HA000"],"benefit":{"ap":0.28,"dex":0.33},"skillBonus":20}
 MA9095	{"tid":"MA9095","name":"str_MA9095_name","type":"own_hero","group":["HA033","HA032","HA005"],"benefit":{"mp":0.35,"huti":365.0}}
 MA9096	{"tid":"MA9096","name":"str_MA9096_name","type":"own_hero","group":["HA032","HA033","HA005"],"benefit":{"zhansha":256.0,"tuxi":302.0}}
-MA9097	{"tid":"MA9097","name":"str_MA9097_name","type":"own_hero","group":["HA001","HA103","HA017","HB220"],"benefit":{"ap":0.28,"dex":0.93},"skillBonus":6}
-MA9098	{"tid":"MA9098","name":"str_MA9098_name","type":"own_hero","group":["HA001","HA103"],"benefit":{"dex":0.09,"tuxi":205.0}}
+MA9097	{"tid":"MA9097","name":"str_MA9097_name","type":"own_hero","group":["HA001","HA103","HA017","HB220"],"benefit":{"dex":2.0,"hunhou":2000.0,"jianding":2000.0,"chr":4000.0},"skillBonus":6}
+MA9098	{"tid":"MA9098","name":"str_MA9098_name","type":"own_hero","group":["HA001","HA103"],"benefit":{"dex":2.0,"hunhou":2000.0,"houjia":2000.0,"chr":4000.0}}
 MA9099	{"tid":"MA9099","name":"str_MA9099_name","type":"own_hero","group":["HA314","HA309","HA013","HA007","HA049","HA322","HA031"],"benefit":{"ap":0.1,"dex":0.23}}
 MA9100	{"tid":"MA9100","name":"str_MA9100_name","type":"own_hero","group":["HA014","HA005","HA011","HA018","HA015","HA023","HA322"],"benefit":{"dex":0.23,"hunhou":350.0}}
 MA9101	{"tid":"MA9101","name":"str_MA9101_name","type":"own_hero","group":["HA030","HA017","HA322"],"benefit":{"podan":200.0,"hunhou":450.0}}
